@@ -27,6 +27,43 @@ import os
 import time
 
 
+def _resolve_batch_size(batch_size):
+    """Frames per chunk; ``None`` falls back to ``$DMFF_ENERGY_BATCH_SIZE``."""
+    if batch_size is None:
+        env = os.environ.get("DMFF_ENERGY_BATCH_SIZE", "").strip()
+        batch_size = int(env) if env else None
+    if batch_size is not None and batch_size <= 0:
+        batch_size = None
+    return batch_size
+
+
+def _map_frames(frame_func, batch_size, *frame_args):
+    """Evaluate ``frame_func`` on every frame.
+
+    ``batch_size=None`` vectorises over all frames at once (``jax.vmap``),
+    the fastest route but one whose memory grows with the number of frames,
+    and under reverse-mode differentiation every intermediate of every
+    frame is kept alive. With an integer, frames are processed ``batch_size``
+    at a time and each chunk is rematerialised (``jax.checkpoint``), so only
+    one chunk's intermediates are resident in both the forward and the
+    backward pass. The result is the same.
+
+    The chunks are a Python loop rather than ``jax.lax.map``: differentiating
+    the PME reciprocal-space scatter inside a scan fails in JAX 0.5
+    ("Slice size at index 0 in gather op is out of range").
+    """
+    if batch_size is None:
+        return jax.vmap(frame_func)(*frame_args)
+    chunk_func = jax.checkpoint(jax.vmap(frame_func))
+    n_frames = frame_args[0].shape[0]
+    return jnp.concatenate(
+        [
+            chunk_func(*(a[i : i + batch_size] for a in frame_args))
+            for i in range(0, n_frames, batch_size)
+        ]
+    )
+
+
 def buildTrajEnergyFunction(
     potential_func,
     cov_map,
@@ -38,6 +75,7 @@ def buildTrajEnergyFunction(
     pressure=1.0,
     nblist_workers=None,
     nblist_chunksize=None,
+    batch_size=None,
 ):
     """Build a function ``energy_function(traj, parameters)`` that evaluates
     ``potential_func`` on every frame of an mdtraj trajectory.
@@ -47,7 +85,12 @@ def buildTrajEnergyFunction(
     ``nblist_workers`` processes (default: all CPUs; ``1`` = serial).
     ``nblist_chunksize`` frames are sent to a worker per task (default:
     chosen automatically).
+
+    ``batch_size`` frames are evaluated at a time on the device (default:
+    ``$DMFF_ENERGY_BATCH_SIZE``, or all frames at once when unset); see
+    :func:`_map_frames`.
     """
+    batch_size = _resolve_batch_size(batch_size)
     if useFreud and useRS:
         raise ValueError("Cannot use both Freud and RS neighbor list.")
     if usePBC and not (useFreud or useRS):
@@ -88,10 +131,12 @@ def buildTrajEnergyFunction(
         print(
             f"Init Energy calc: Memory Usage: {process.memory_info().rss / 1024**2:.2f} MB"
         )
-        eners = jax.vmap(
+        eners = _map_frames(
             lambda pos, box, pairs, vol: potential_func(pos, box, pairs, parameters)
-            + ensemble_cns * pressure * 0.06023 * vol
-        )(pos_list, box_list, pairs_jax, vol_list)
+            + ensemble_cns * pressure * 0.06023 * vol,
+            batch_size,
+            pos_list, box_list, pairs_jax, vol_list,
+        )
         time_ener = time.time() - time_begin
         process = psutil.Process(os.getpid())
 
@@ -113,7 +158,11 @@ def buildInputEnergyFunction(
     potential_func,
     ensemble="nvt",
     pressure=1.0,
+    batch_size=None,
 ):
+    """Same as :func:`buildTrajEnergyFunction` but on precomputed inputs."""
+    batch_size = _resolve_batch_size(batch_size)
+
     def energy_function(pos_list, box_list, pairs_list, vol_list, parameters):
         if ensemble.upper() == "NVT":
             ensemble_cns = 0.0
@@ -125,10 +174,12 @@ def buildInputEnergyFunction(
         print(
             f"Init Energy calc: Memory Usage: {process.memory_info().rss / 1024**2:.2f} MB"
         )
-        eners = jax.vmap(
+        eners = _map_frames(
             lambda pos, box, pairs, vol: potential_func(pos, box, pairs, parameters)
-            + ensemble_cns * pressure * 0.06023 * vol
-        )(pos_list, box_list, pairs_list, vol_list)
+            + ensemble_cns * pressure * 0.06023 * vol,
+            batch_size,
+            pos_list, box_list, pairs_list, vol_list,
+        )
 
         # eners__ = jax.vmap(
         #     lambda pos, box, pairs, vol: potential_func(pos, box, pairs, parameters)
