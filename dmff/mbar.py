@@ -296,6 +296,12 @@ class OpenMMSampleState(SampleState):
     def calc_energy_frame(self, frame):
         self.ctx.setPositions(frame.openmm_positions(0))
         self.ctx.setPeriodicBoxVectors(*frame.openmm_boxes(0))
+        # Rebuild virtual sites from their parent atoms. Trajectory files store
+        # them with limited precision (xtc: 1e-3 nm), and with charged virtual
+        # sites that rounding changes the energy frame by frame, so the
+        # reference energies would no longer match the sampled Hamiltonian.
+        # No-op for systems without virtual sites.
+        self.ctx.computeVirtualSites()
         state = self.ctx.getState(getEnergy=True)
         vol = frame.unitcell_volumes[0]  # in nm^3
         ener = (
