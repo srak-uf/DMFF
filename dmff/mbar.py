@@ -89,12 +89,6 @@ def buildTrajEnergyFunction(
     ``batch_size`` frames are evaluated at a time on the device (default:
     ``$DMFF_ENERGY_BATCH_SIZE``, or all frames at once when unset); see
     :func:`_map_frames`.
-
-    ``traj.xyz`` (nm, ``(n_frames, n_atoms, 3)``), ``traj.unitcell_vectors``
-    (nm, ``(n_frames, 3, 3)``) and ``traj.unitcell_volumes`` (nm^3,
-    ``(n_frames,)``) are passed to ``potential_func`` as float64 (and returned
-    as such with ``return_input=True``); the neighbour list is built from the
-    trajectory arrays as stored.
     """
     batch_size = _resolve_batch_size(batch_size)
     if useFreud and useRS:
@@ -124,12 +118,9 @@ def buildTrajEnergyFunction(
             ).astype(int)
             pairs_jax = np.broadcast_to(pair_full, (traj.n_frames,) + pair_full.shape)
         pairs_jax = jnp.array(pairs_jax)
-        # mdtraj stores float32; promote once here so the potential is evaluated
-        # in float64 (on GPU, float32 inputs also make the matmuls TF32, and the
-        # large direct/reciprocal PME cancellation amplifies the rounding).
-        pos_list = jnp.asarray(xyz_np, dtype=jnp.float64)
-        vol_list = jnp.asarray(traj.unitcell_volumes, dtype=jnp.float64)
-        box_list = jnp.asarray(box_np, dtype=jnp.float64)
+        pos_list = jnp.array(xyz_np)
+        vol_list = jnp.array(traj.unitcell_volumes)
+        box_list = jnp.array(box_np)
         if ensemble.upper() == "NVT":
             ensemble_cns = 0.0
         elif ensemble.upper() == "NPT":

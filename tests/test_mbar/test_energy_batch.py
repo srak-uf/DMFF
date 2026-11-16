@@ -52,27 +52,3 @@ def test_env_fallback(monkeypatch):
     assert _resolve_batch_size(8) == 8
     monkeypatch.setenv("DMFF_ENERGY_BATCH_SIZE", "0")
     assert _resolve_batch_size(None) is None
-
-
-def test_traj_inputs_are_float64():
-    """1-12: mdtraj's float32 xyz / box / volume reach the potential as float64."""
-    import mdtraj as md
-    from dmff.mbar import buildTrajEnergyFunction
-
-    pos, box, _, _ = _inputs(n_frames=4, n_atoms=6)
-    top = md.Topology()
-    chain = top.add_chain()
-    for _ in range(6):
-        top.add_atom("Ar", md.element.argon, top.add_residue("AR", chain))
-    traj = md.Trajectory(np.asarray(pos, dtype=np.float32), top,
-                         unitcell_lengths=np.full((4, 3), 2.0, dtype=np.float32),
-                         unitcell_angles=np.full((4, 3), 90.0, dtype=np.float32))
-    assert traj.xyz.dtype == np.float32
-    params = {"sigma": jnp.array(0.3), "epsilon": jnp.array(0.5)}
-    efunc = buildTrajEnergyFunction(_lj, np.ones((6, 6), dtype=int), 1.0, usePBC=False,
-                                    ensemble="npt")
-    ener, pos_list, box_list, _, vol_list = efunc(traj, params, return_input=True)
-    for a in (pos_list, box_list, vol_list, ener):
-        assert a.dtype == jnp.float64
-    np.testing.assert_array_equal(pos_list, traj.xyz.astype(np.float64))
-    np.testing.assert_array_equal(box_list, traj.unitcell_vectors.astype(np.float64))
