@@ -1,0 +1,83 @@
+REMARK   1 CREATED WITH OPENMM 8.5.2, 2026-11-18
+HETATM    1  H78  SL A   1      -0.147   0.085  -2.079  1.00  0.00           H  
+HETATM    2  H79  SL A   1      -1.825   0.324  -1.315  1.00  0.00           H  
+HETATM    3  H80  SL A   1      -0.974   1.641   0.525  1.00  0.00           H  
+HETATM    4  H81  SL A   1       0.195   2.175  -0.762  1.00  0.00           H  
+HETATM    5  H82  SL A   1       1.301   1.066   1.506  1.00  0.00           H  
+HETATM    6  H83  SL A   1       1.857   0.701  -0.264  1.00  0.00           H  
+HETATM    7  H84  SL A   1       0.225  -0.728   2.111  1.00  0.00           H  
+HETATM    8  H85  SL A   1       1.347  -1.523   0.812  1.00  0.00           H  
+HETATM    9  C86  SL A   1      -0.721   0.211  -1.127  1.00  0.00           C  
+HETATM   10  C87  SL A   1      -0.161   1.314  -0.183  1.00  0.00           C  
+HETATM   11  C88  SL A   1       1.074   0.656   0.559  1.00  0.00           C  
+HETATM   12  C89  SL A   1       0.605  -0.784   1.059  1.00  0.00           C  
+HETATM   13  S90  SL A   1      -0.637  -1.328  -0.177  1.00  0.00           S  
+HETATM   14  O91  SL A   1      -0.227  -2.402  -1.138  1.00  0.00           O  
+HETATM   15  O92  SL A   1      -1.918  -1.410   0.475  1.00  0.00           O  
+HETATM   16  B13 BF4 A   2       7.049   2.978  -0.080  1.00  0.00           B  
+HETATM   17  F14 BF4 A   2       6.686   4.014   0.964  1.00  0.00           F  
+HETATM   18  F15 BF4 A   2       6.567   1.804   0.555  1.00  0.00           F  
+HETATM   19  F16 BF4 A   2       8.400   2.999  -0.153  1.00  0.00           F  
+HETATM   20  F17 BF4 A   2       6.297   3.206  -1.288  1.00  0.00           F  
+HETATM   21  H93  SL A   3      13.301  -1.100  -1.931  1.00  0.00           H  
+HETATM   22  H94  SL A   3      12.600   0.413  -1.293  1.00  0.00           H  
+HETATM   23  H95  SL A   3      15.060   0.767  -1.871  1.00  0.00           H  
+HETATM   24  H96  SL A   3      15.462  -0.635  -0.955  1.00  0.00           H  
+HETATM   25  H97  SL A   3      14.263   2.085   0.157  1.00  0.00           H  
+HETATM   26  H98  SL A   3      15.854   1.193   0.520  1.00  0.00           H  
+HETATM   27  H99  SL A   3      13.491   0.760   2.128  1.00  0.00           H  
+HETATM   28 H100  SL A   3      14.871  -0.500   1.916  1.00  0.00           H  
+HETATM   29 C101  SL A   3      13.363  -0.397  -1.128  1.00  0.00           C  
+HETATM   30 C102  SL A   3      14.730   0.197  -1.048  1.00  0.00           C  
+HETATM   31 C103  SL A   3      14.796   1.085   0.240  1.00  0.00           C  
+HETATM   32 C104  SL A   3      14.142   0.199   1.481  1.00  0.00           C  
+HETATM   33 S105  SL A   3      12.974  -1.000   0.462  1.00  0.00           S  
+HETATM   34 O106  SL A   3      13.471  -2.388   0.453  1.00  0.00           O  
+HETATM   35 O107  SL A   3      11.626  -0.673   0.875  1.00  0.00           O  
+HETATM   36  B18 BF4 A   4      20.980   2.921   0.068  1.00  0.00           B  
+HETATM   37  F19 BF4 A   4      20.420   3.444   1.284  1.00  0.00           F  
+HETATM   38  F20 BF4 A   4      21.620   4.090  -0.543  1.00  0.00           F  
+HETATM   39  F21 BF4 A   4      20.031   2.617  -0.901  1.00  0.00           F  
+HETATM   40  F22 BF4 A   4      21.951   1.927   0.093  1.00  0.00           F  
+TER      41      BF4 A   4
+CONECT    1    9
+CONECT    2    9
+CONECT    3   10
+CONECT    4   10
+CONECT    5   11
+CONECT    6   11
+CONECT    7   12
+CONECT    8   12
+CONECT    9    1    2   10   13
+CONECT   10    3    4    9   11
+CONECT   11    5    6   10   12
+CONECT   12    7    8   11   13
+CONECT   13    9   12   14   15
+CONECT   14   13
+CONECT   15   13
+CONECT   16   17   18   19   20
+CONECT   17   16
+CONECT   18   16
+CONECT   19   16
+CONECT   20   16
+CONECT   21   29
+CONECT   22   29
+CONECT   23   30
+CONECT   24   30
+CONECT   25   31
+CONECT   26   31
+CONECT   27   32
+CONECT   28   32
+CONECT   29   21   22   30   33
+CONECT   30   23   24   29   31
+CONECT   31   25   26   30   32
+CONECT   32   27   28   31   33
+CONECT   33   29   32   34   35
+CONECT   34   33
+CONECT   35   33
+CONECT   36   37   38   39   40
+CONECT   37   36
+CONECT   38   36
+CONECT   39   36
+CONECT   40   36
+END

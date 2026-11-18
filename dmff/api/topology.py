@@ -39,6 +39,51 @@ elem_to_index = {'EP': 0, 'H': 1, 'HE': 2, 'LI': 3, 'BE': 4, 'B': 5, 'C': 6, 'N'
                  'RF': 104, 'DB': 105, 'SG': 106, 'BH': 107, 'HS': 108, 'MT': 109, 'DS': 110, 
                  'RG': 111, 'UUB': 112, 'UUT': 113, 'UUQ': 114, 'UUP': 115, 'UUH': 116}
 
+def _xmlidx_reference(vsites):
+    """Map the virtual sites of one type onto their XML definitions.
+
+    The paramset stores one value per definition (``vs.vatom.meta["xmlidx"]``), in
+    order of first appearance in ``vsites``.
+
+    Args:
+        vsites: list of VirtualSite of one type, length n_vsites.
+
+    Returns:
+        first: np.ndarray of int, shape (n_ref,). Index into ``vsites`` of the first
+            site of each definition.
+        ref_idx: jnp.ndarray of int, shape (n_vsites,). For every site, the position
+            of its definition in ``first`` (i.e. in the stored parameter).
+    """
+    order = {}
+    first, ref_idx = [], []
+    for i, vs in enumerate(vsites):
+        key = vs.vatom.meta["xmlidx"]
+        if key not in order:
+            order[key] = len(first)
+            first.append(i)
+        ref_idx.append(order[key])
+    return np.array(first, dtype=int), jnp.array(ref_idx, dtype=int)
+
+
+def _per_site(params, ref_idx, n_ref, name):
+    """Give every site the stored value of its definition.
+
+    Args:
+        params: shape (n_ref,) or (n_ref, 1), one value per XML definition
+            (weight, or distance in nm for 2fd/3fd).
+        ref_idx: shape (n_vsites,), see ``_xmlidx_reference``.
+        n_ref: number of definitions in this topology.
+        name: parameter name, for the error message.
+
+    Returns:
+        shape (n_vsites,) or (n_vsites, 1).
+    """
+    if params.shape[0] != n_ref:
+        raise ValueError(f"VirtualSite/{name} has {params.shape[0]} values, but this topology "
+                         f"has {n_ref} virtual-site definitions of that type.")
+    return params[ref_idx]
+
+
 class DMFFTopology:
     def __init__(self, from_top=None, from_sdf=None, from_rdmol=None, residue_name="MOL"):
         self._chains = []
@@ -419,13 +464,20 @@ class DMFFTopology:
         return covalent_map
 
     def buildVSiteUpdateFunction(self, paramset: ParamSet = None):
-        # Determine number of molecules to only store parameters for first molecule
-        num_molecules = self.getNumMolecules()
-        
+        """Build ``update_pos(pos, vsite_params=None)`` that places the virtual sites.
+
+        One value per XML virtual-site definition (``xmlidx``) and type is stored in
+        ``paramset["VirtualSite"]`` (``vsite_w2_type_2``, ``vsite_w2_type_3``,
+        ``vsite_w3_type_3``: weights; ``vsite_dist_type_2fd``, ``vsite_dist_type_3fd``:
+        distances in nm, shape (n_ref, 1)), in order of first appearance in the topology.
+
+        ``update_pos(pos, vsite_params)``: ``pos`` is (n_atoms, 3) in nm. With
+        ``vsite_params`` (the ``"VirtualSite"`` dict), every site takes the value of its own
+        definition; with ``None`` it uses the per-site values of the force field.
+        Returns the positions (n_atoms, 3) with the sites rebuilt.
+        """
         # vtype: 2
         vsites_type_2 = [v for v in self.vsites() if v.type == "average2"]
-        vsite_xmlidx = []
-        w2_idx_type_2_ref = []
         if len(vsites_type_2) > 0:
             use_type_2 = True
             self_idx_type_2 = jnp.array(
@@ -435,20 +487,13 @@ class DMFFTopology:
             a2_idx_type_2 = jnp.array(
                 [v.atoms[1].index for v in vsites_type_2], dtype=int)
             w2_idx_type_2_init = jnp.array([v.weights[1] for v in vsites_type_2])
-            w1_idx_type_2_init = jnp.ones(w2_idx_type_2_init.shape) - w2_idx_type_2_init
-            for i, vs in enumerate(vsites_type_2):
-                if vs.vatom.meta["xmlidx"] not in vsite_xmlidx:
-                    vsite_xmlidx.append(vs.vatom.meta["xmlidx"])
-                    w2_idx_type_2_ref.append(w2_idx_type_2_init[i])
-            w2_idx_type_2_ref = jnp.array(w2_idx_type_2_ref)
+            first_type_2, ref_idx_type_2 = _xmlidx_reference(vsites_type_2)
+            w2_idx_type_2_ref = w2_idx_type_2_init[first_type_2]
         else:
             use_type_2 = False
 
         # vtype: 3
         vsites_type_3 = [v for v in self.vsites() if v.type == "average3"]
-        vsite_xmlidx = []
-        w2_idx_type_3_ref = []
-        w3_idx_type_3_ref = []
         if len(vsites_type_3) > 0:
             use_type_3 = True
             self_idx_type_3 = jnp.array(
@@ -461,23 +506,14 @@ class DMFFTopology:
                 [v.atoms[2].index for v in vsites_type_3], dtype=int)
             w2_idx_type_3_init = jnp.array([v.weights[1] for v in vsites_type_3])
             w3_idx_type_3_init = jnp.array([v.weights[2] for v in vsites_type_3])
-            w1_idx_type_3_init = jnp.ones(w2_idx_type_3_init.shape) - \
-                w2_idx_type_3_init - w3_idx_type_3_init
-
-            for i, vs in enumerate(vsites_type_3):
-                if vs.vatom.meta["xmlidx"] not in vsite_xmlidx:
-                    vsite_xmlidx.append(vs.vatom.meta["xmlidx"])
-                    w2_idx_type_3_ref.append(w2_idx_type_3_init[i])
-                    w3_idx_type_3_ref.append(w3_idx_type_3_init[i])
-            w2_idx_type_3_ref = jnp.array(w2_idx_type_3_ref)
-            w3_idx_type_3_ref = jnp.array(w3_idx_type_3_ref)
+            first_type_3, ref_idx_type_3 = _xmlidx_reference(vsites_type_3)
+            w2_idx_type_3_ref = w2_idx_type_3_init[first_type_3]
+            w3_idx_type_3_ref = w3_idx_type_3_init[first_type_3]
         else:
             use_type_3 = False
 
         # vtype: 2fd
         vsites_type_2fd = [v for v in self.vsites() if v.type == "2fd"]
-        vsite_xmlidx = []
-        dist_idx_type_2fd_ref = []
         if len(vsites_type_2fd) > 0:
             use_type_2fd = True
             self_idx_type_2fd = jnp.array(
@@ -488,19 +524,13 @@ class DMFFTopology:
                 [v.atoms[1].index for v in vsites_type_2fd], dtype=int)
             dist_idx_type_2fd_init = jnp.array(
                 [v.weights[0] for v in vsites_type_2fd]).reshape((-1, 1))
-
-            for i, vs in enumerate(vsites_type_2fd):
-                if vs.vatom.meta["xmlidx"] not in vsite_xmlidx:
-                    vsite_xmlidx.append(vs.vatom.meta["xmlidx"])
-                    dist_idx_type_2fd_ref.append(dist_idx_type_2fd_init[i])
-            w2_idx_type_3_ref = jnp.array(w2_idx_type_3_ref)
+            first_type_2fd, ref_idx_type_2fd = _xmlidx_reference(vsites_type_2fd)
+            dist_idx_type_2fd_ref = dist_idx_type_2fd_init[first_type_2fd]
         else:
             use_type_2fd = False
 
         # vtype: 3fd
         vsites_type_3fd = [v for v in self.vsites() if v.type == "3fd"]
-        vsite_xmlidx = []
-        dist_idx_type_3fd_ref = []
         if len(vsites_type_3fd) > 0:
             use_type_3fd = True
             self_idx_type_3fd = jnp.array(
@@ -513,18 +543,13 @@ class DMFFTopology:
                 [v.atoms[2].index for v in vsites_type_3fd], dtype=int)
             dist_idx_type_3fd_init = jnp.array(
                 [v.weights[0] for v in vsites_type_3fd]).reshape((-1, 1))
-
-            for i, vs in enumerate(vsites_type_2fd):
-                if vs.vatom.meta["xmlidx"] not in vsite_xmlidx:
-                    vsite_xmlidx.append(vs.vatom.meta["xmlidx"])
-                    dist_idx_type_3fd_ref.append(dist_idx_type_3fd_init[i])
-            dist_idx_type_3fd_ref = jnp.array(dist_idx_type_3fd_ref)
+            first_type_3fd, ref_idx_type_3fd = _xmlidx_reference(vsites_type_3fd)
+            dist_idx_type_3fd_ref = dist_idx_type_3fd_init[first_type_3fd]
         else:
             use_type_3fd = False
 
-        # Store vsite weights in paramset for automatic differentiation
-        # Store one parameter per vsite in the reference molecule, but only add once
-        # (don't duplicate when multiple molecules are present)
+        # Store vsite weights in paramset for automatic differentiation:
+        # one parameter per XML definition, added only once
         if paramset is not None and len(list(self.vsites())) > 0:
             if "VirtualSite" not in paramset.parameters:
                 paramset.addField("VirtualSite")
@@ -552,12 +577,8 @@ class DMFFTopology:
             # vtype: 2
             if use_type_2:
                 if vsite_params is not None and "vsite_w2_type_2" in vsite_params:
-                    # Use parameters from paramset - tile to match actual number of vsites
-                    w2_params = vsite_params["vsite_w2_type_2"]
-                    num_vsites_total = len(w2_idx_type_2_init)
-                    num_params = len(w2_params)
-                    # Tile parameters to cover all vsites (handles multiple molecules)
-                    w2_idx_type_2 = jnp.tile(w2_params, (num_vsites_total // num_params) + 1)[:num_vsites_total]
+                    w2_idx_type_2 = _per_site(vsite_params["vsite_w2_type_2"], ref_idx_type_2,
+                                              len(first_type_2), "vsite_w2_type_2")
                 else:
                     w2_idx_type_2 = w2_idx_type_2_init
                 w1_idx_type_2 = jnp.ones(w2_idx_type_2.shape) - w2_idx_type_2
@@ -567,12 +588,10 @@ class DMFFTopology:
             # vtype: 3
             if use_type_3:
                 if vsite_params is not None and "vsite_w2_type_3" in vsite_params:
-                    w2_params = vsite_params["vsite_w2_type_3"]
-                    num_vsites_total = len(w2_idx_type_3_init)
-                    num_params = len(w2_params)
-                    w2_idx_type_3 = jnp.tile(w2_params, (num_vsites_total // num_params) + 1)[:num_vsites_total]
-                    w3_params = vsite_params["vsite_w3_type_3"]
-                    w3_idx_type_3 = jnp.tile(w3_params, (num_vsites_total // num_params) + 1)[:num_vsites_total]
+                    w2_idx_type_3 = _per_site(vsite_params["vsite_w2_type_3"], ref_idx_type_3,
+                                              len(first_type_3), "vsite_w2_type_3")
+                    w3_idx_type_3 = _per_site(vsite_params["vsite_w3_type_3"], ref_idx_type_3,
+                                              len(first_type_3), "vsite_w3_type_3")
                 else:
                     w2_idx_type_3 = w2_idx_type_3_init
                     w3_idx_type_3 = w3_idx_type_3_init
@@ -584,10 +603,8 @@ class DMFFTopology:
             # vtype: 2fd
             if use_type_2fd:
                 if vsite_params is not None and "vsite_dist_type_2fd" in vsite_params:
-                    dist_params = vsite_params["vsite_dist_type_2fd"]
-                    num_vsites_total = len(dist_idx_type_2fd_init)
-                    num_params = len(dist_params)
-                    dist_idx_type_2fd = jnp.tile(dist_params, ((num_vsites_total // num_params) + 1, 1))[:num_vsites_total]
+                    dist_idx_type_2fd = _per_site(vsite_params["vsite_dist_type_2fd"], ref_idx_type_2fd,
+                                                  len(first_type_2fd), "vsite_dist_type_2fd")
                 else:
                     dist_idx_type_2fd = dist_idx_type_2fd_init
                 vvec = pos[a1_idx_type_2fd, :] - pos[a2_idx_type_2fd]
@@ -597,10 +614,8 @@ class DMFFTopology:
             # vtype: 3fd
             if use_type_3fd:
                 if vsite_params is not None and "vsite_dist_type_3fd" in vsite_params:
-                    dist_params = vsite_params["vsite_dist_type_3fd"]
-                    num_vsites_total = len(dist_idx_type_3fd_init)
-                    num_params = len(dist_params)
-                    dist_idx_type_3fd = jnp.tile(dist_params, ((num_vsites_total // num_params) + 1, 1))[:num_vsites_total]
+                    dist_idx_type_3fd = _per_site(vsite_params["vsite_dist_type_3fd"], ref_idx_type_3fd,
+                                                  len(first_type_3fd), "vsite_dist_type_3fd")
                 else:
                     dist_idx_type_3fd = dist_idx_type_3fd_init
                 vji = pos[a1_idx_type_3fd, :] - pos[a2_idx_type_3fd, :]
