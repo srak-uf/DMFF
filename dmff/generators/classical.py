@@ -962,19 +962,20 @@ class NonbondedGenerator:
 
         # Add or update charges in paramset
         if paramset is not None and self.charge_in_residue and actual_charge_values:
-            charges = []
-            for i in range(map_charge.max()+1):
-                idx = np.where(map_charge == i)[0][0]
-                charges.append(actual_charge_values[idx])
+            # One value per atom of the XML, also of residues this topology does
+            # not have: potentials of other topologies read the same array.
+            charges = [
+                float(atom.get("charge", 0.0))
+                for residue in self.ffinfo["Residues"] for atom in residue["particles"]
+            ]
+            for cidx, value in zip(actual_cidx[::-1], actual_charge_values[::-1]):
+                charges[cidx] = value
             charges = jnp.array(charges)
             charge_mask = jnp.ones(charges.shape)
             if self.name not in paramset.parameters:
                 paramset.addField(self.name)
             paramset.parameters[self.name]["charge"] = charges
             paramset.mask[self.name]["charge"] = charge_mask
-
-        # Store the charge mapping for use in the potential function
-        self.map_charge = map_charge
 
         if unit.is_quantity(nonbondedCutoff):
             r_cut = nonbondedCutoff.value_in_unit(unit.nanometer)
@@ -1094,7 +1095,7 @@ class NonbondedGenerator:
 
             # Expand per-type charges to per-atom using the mapping
             charges_per_type = params[self.name]["charge"]
-            charges_per_atom = charges_per_type[self.map_charge]
+            charges_per_atom = charges_per_type[map_charge]
             coulE = coulenergy(positions, box, pairs, charges_per_atom, mscales_coul)
 
             ljE = ljenergy(positions, box, pairs, params[self.name]["epsilon"],
@@ -1175,6 +1176,10 @@ class CoulombGenerator:
                         self.charge_keys.append(charge_key)
                         self.charge_values.append(charge_val)
         
+        # in the order in which the topologies bring them up
+        self.actual_charge_keys = []
+        self.actual_charge_values = []
+
         # DO NOT add charges to paramset here - they will be added during createPotential
         # when we have the actual topology and can properly match atoms
         self._atom_types = []  # Not used anymore
@@ -1230,9 +1235,11 @@ class CoulombGenerator:
         # Build charge mapping: map each atom to its charge parameter index
         # Build charge mapping: map each atom to its charge parameter index
         # Each atom gets its own independent charge parameter
+        # The numbers go on from those of earlier topologies, whose potentials
+        # read the same array.
         map_charge = []
-        actual_charge_keys = []
-        actual_charge_values = []
+        actual_charge_keys = self.actual_charge_keys
+        actual_charge_values = self.actual_charge_values
         
         for atom in topdata.atoms():
             if self.charge_keys:
@@ -1274,9 +1281,6 @@ class CoulombGenerator:
             paramset.parameters[self.name]["charge"] = charges
             paramset.mask[self.name]["charge"] = charge_mask
         
-        # Store the charge mapping for use in the potential function
-        self.map_charge = map_charge
-
         cov_mat = topdata.buildCovMat()
 
         if unit.is_quantity(nonbondedCutoff):
@@ -1349,7 +1353,7 @@ class CoulombGenerator:
 
             # Expand per-type charges to per-atom using the mapping
             charges_per_type = params["CoulombForce"]["charge"]
-            charges_per_atom = charges_per_type[self.map_charge]
+            charges_per_atom = charges_per_type[map_charge]
             
             if self._use_bcc:
                 coulE = coulenergy(positions, box, pairs,
