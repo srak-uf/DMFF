@@ -31,7 +31,8 @@ dependencies = [
     "jaxopt>=0.8.0",
     "pymbar>=4.0.0",
     "tqdm",
-    "neighborlist-rs"
+    # The x86-64 Linux wheels from 0.1.10 on need a CPU with AVX-512
+    "neighborlist-rs<=0.1.9"
 ]
 
 [project.urls]
