@@ -4,7 +4,7 @@ from .base import BaseOperator
 from ..api.graph import matchTemplate
 from ..utils import DMFFException
 from ..api.topology import DMFFTopology, Residue
-from ..api.vsite import numberVSiteDefinitions
+from ..api.vsite import numberVSiteDefinitions, readWeights
 import openmm.app as app
 
 
@@ -22,10 +22,10 @@ class TemplateATypeOperator(BaseOperator):
         for resinfo in ffinfo["Residues"]:
             self.templates.append(self.generate_template(resinfo))
         self.residues = ffinfo["Residues"]
-        # per residue template: site name -> number of its definition
+        # per residue template: site name -> (number of its definition, definition)
         number, _ = numberVSiteDefinitions(ffinfo)
-        self.vsite_numbers = [
-            {vs["siteName"]: number.get(("Residues", i, j)) for j, vs in enumerate(res["vsites"])}
+        self.vsite_definitions = [
+            {vs["siteName"]: (number.get(("Residues", i, j)), vs) for j, vs in enumerate(res["vsites"])}
             for i, res in enumerate(ffinfo["Residues"])
         ]
 
@@ -113,11 +113,20 @@ class TemplateATypeOperator(BaseOperator):
                 is_matched, match_dict, atype_dict = matchTemplate(graph, template)
                 if is_matched:
                     all_fail = False
-                    # the numbers of this force field, which need not be the
+                    # the definitions of this force field, which need not be the
                     # one the sites were made with (joined topologies)
+                    index = {name: key for key, name in match_dict.items()}
                     for key, name in match_dict.items():
                         if key in vsites:
-                            vsites[key].meta["vsidx"] = self.vsite_numbers[ntemp][name]
+                            site = vsites[key]
+                            number, definition = self.vsite_definitions[ntemp][name]
+                            site.type = definition["type"]
+                            site.weights = readWeights(definition)
+                            site.atoms = [
+                                atoms[index[definition[f"atomName{i + 1}"]]]
+                                for i in range(len(site.weights))
+                            ]
+                            site.meta = {**site.meta, "vsidx": number}
                     # move attribs
                     for key in atype_dict.keys():
                         for key2 in atype_dict[key]:

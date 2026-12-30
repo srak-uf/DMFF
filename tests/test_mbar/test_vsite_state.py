@@ -128,7 +128,7 @@ def test_trajectory_energy_does_not_use_the_stored_sites():
     import openmm.app as app
     import openmm.unit as unit
     from dmff import Hamiltonian
-    from dmff.mbar import buildTrajEnergyFunction
+    from dmff.mbar import buildInputEnergyFunction, buildTrajEnergyFunction
 
     data = os.path.join(os.path.dirname(__file__), "..", "data")
     pdb = app.PDBFile(os.path.join(data, "vsite_mix_block.pdb"))
@@ -152,7 +152,13 @@ def test_trajectory_energy_does_not_use_the_stored_sites():
         # the sites; pairs of misplaced sites change it by 38 kJ/mol
         plain = float(func(traj, params)[0])
         assert float(func(traj, ham.paramset)[0]) == pytest.approx(plain, abs=1e-4)
-        assert float(jax.jit(lambda p: func(traj, p))(params)[0]) == pytest.approx(plain, abs=1e-4)
+        # under jit there are no weights to place the sites of the neighbour list with;
+        # the inputs made outside can be used there
+        with pytest.raises(ValueError, match="buildInputEnergyFunction"):
+            jax.jit(lambda p: func(traj, p))(params)
+        _, *inputs = func(traj, params, return_input=True)
+        inner = jax.jit(buildInputEnergyFunction(pots.getPotentialFunc()))
+        assert float(inner(*inputs, params)[0]) == pytest.approx(plain, abs=1e-4)
         return jax.value_and_grad(lambda p: func(traj, p)[0])(params)
 
     (e_far, g_far), (e_placed, g_placed) = energy(xyz), energy(placed)

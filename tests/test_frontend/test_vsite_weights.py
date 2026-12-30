@@ -341,3 +341,33 @@ def test_another_force_field_can_assign_the_types_again(tmp_path):
     top = TemplateATypeOperator(first)(TemplateVSiteOperator(first)(DMFFTopology(from_top=pdb.topology)))
     top = TemplateATypeOperator(Hamiltonian(str(tmp_path / "other.xml")).ffinfo)(top)
     assert {float(a.meta["charge"]) for a in top.atoms()} == {0.5}
+
+
+def test_another_force_field_can_list_the_parents_in_another_order(tmp_path):
+    """The same site written from its other end: weight 1 belongs to the other atom."""
+    tree = ET.parse(XML)
+    for site in tree.getroot().iter("VirtualSite"):
+        for key in ("atomName", "weight"):
+            first, second = site.get(key + "1"), site.get(key + "2")
+            site.set(key + "1", second)
+            site.set(key + "2", first)
+    tree.write(tmp_path / "swapped.xml")
+    swapped = Hamiltonian(str(tmp_path / "swapped.xml"))
+    pdb = app.PDBFile(os.path.join(DATA, "vsite_mix_alt.pdb"))
+    first = Hamiltonian(XML)
+    top = TemplateATypeOperator(first.ffinfo)(
+        TemplateVSiteOperator(first.ffinfo)(DMFFTopology(from_top=pdb.topology)))
+    pos = jnp.asarray(np.random.default_rng(0).normal(size=(top.getNumAtoms(), 3)))
+    before = top.buildVSiteUpdateFunction()(pos, first.paramset.parameters["VirtualSite"])
+    top = TemplateATypeOperator(swapped.ffinfo)(top)
+    update = top.buildVSiteUpdateFunction()
+    npt.assert_allclose(update(pos, swapped.paramset.parameters["VirtualSite"]), before, atol=1e-6)
+    npt.assert_allclose(update(pos, None), before, atol=1e-6)
+
+
+def test_a_paramset_handed_to_the_update_function_is_not_ignored_silently():
+    pdb = app.PDBFile(os.path.join(DATA, "vsite_mix_alt.pdb"))
+    ham = Hamiltonian(XML)
+    top = ham.createPotential(pdb.topology, nonbondedMethod=app.NoCutoff).topology
+    with pytest.warns(UserWarning, match="getParameters"):
+        top.buildVSiteUpdateFunction(ham.paramset)

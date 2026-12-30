@@ -62,3 +62,13 @@ def test_map_frames_checks_the_number_of_frames(batch_size):
     with pytest.raises(ValueError, match="number of frames"):
         _map_frames(add, batch_size, jnp.ones((4, 3)), jnp.ones(5))
     assert _map_frames(add, batch_size, jnp.ones((0, 3)), jnp.ones(0)).shape == (0,)
+
+
+@pytest.mark.parametrize("batch_size", [None, 2])
+def test_systems_without_a_box(batch_size):
+    from dmff.mbar import _map_frames
+
+    pos = jnp.arange(9.0).reshape((3, 3))
+    values = _map_frames(
+        lambda x, box: x.sum() if box is None else jnp.nan, batch_size, pos, None)
+    np.testing.assert_allclose(values, [3.0, 12.0, 21.0])

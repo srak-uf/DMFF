@@ -53,14 +53,16 @@ def _map_frames(frame_func, batch_size, *frame_args):
     ("Slice size at index 0 in gather op is out of range").
     """
     n_frames = frame_args[0].shape[0]
-    if any(a.shape[0] != n_frames for a in frame_args):
-        raise ValueError(f"Inputs differ in their number of frames: {[a.shape[0] for a in frame_args]}")
+    # None, e.g. the boxes of a system without a cell, is handed on to every frame
+    counts = [a.shape[0] for a in frame_args if a is not None]
+    if any(count != n_frames for count in counts):
+        raise ValueError(f"Inputs differ in their number of frames: {counts}")
     if batch_size is None or n_frames == 0:
         return jax.vmap(frame_func)(*frame_args)
     chunk_func = jax.checkpoint(jax.vmap(frame_func))
     return jnp.concatenate(
         [
-            chunk_func(*(a[i : i + batch_size] for a in frame_args))
+            chunk_func(*(None if a is None else a[i : i + batch_size] for a in frame_args))
             for i in range(0, n_frames, batch_size)
         ]
     )
@@ -69,12 +71,17 @@ def _map_frames(frame_func, batch_size, *frame_args):
 def _place_vsites(place, xyz, parameters):
     """Rebuild the virtual sites of all frames, as a numpy array.
 
-    A neighbor list needs numbers. Under ``jax.jit`` the parameters have none,
-    so the sites are then placed with the initial values of the force field.
+    A neighbor list needs numbers, which the parameters do not have under
+    ``jax.jit``. Lists for any other values would be silently wrong.
     """
-    fixed = jax.lax.stop_gradient(getattr(parameters, "parameters", parameters))
+    parameters = getattr(parameters, "parameters", parameters)
+    fixed = jax.lax.stop_gradient({"VirtualSite": parameters.get("VirtualSite")})
     if any(isinstance(leaf, jax.core.Tracer) for leaf in jax.tree_util.tree_leaves(fixed)):
-        fixed = None
+        raise ValueError(
+            "The neighbor lists depend on the virtual-site parameters, which have no value "
+            "inside jax.jit. Call the function of buildTrajEnergyFunction outside of jit (with "
+            "return_input=True), and jit that of buildInputEnergyFunction on the inputs it returns."
+        )
     with jax.ensure_compile_time_eval():
         return np.asarray(jax.vmap(lambda pos: place(pos, fixed))(jnp.array(xyz)))
 
@@ -107,7 +114,9 @@ def buildTrajEnergyFunction(
 
     With virtual sites, pass the function of :meth:`Potential.getPotentialFunc`
     itself, or one that keeps its ``place_vsites`` attribute (``jax.jit`` does):
-    the neighbor lists are built from the sites it rebuilds.
+    the neighbor lists are built from the sites it rebuilds. For the same reason
+    ``energy_function`` then cannot be called inside ``jax.jit``;
+    ``jax.value_and_grad`` is fine.
     """
     batch_size = _resolve_batch_size(batch_size)
     if useFreud and useRS:

@@ -1,3 +1,4 @@
+import warnings
 from typing import Dict, Tuple, List
 from collections import namedtuple
 from copy import deepcopy
@@ -456,9 +457,14 @@ class DMFFTopology:
         Every site takes the value of its own definition. With ``None`` the values the sites
         were created with are used. Returns the positions (n_atoms, 3) with the sites rebuilt.
 
-        ``paramset`` is ignored: the values come from the :class:`Hamiltonian`, which knows
-        all definitions. It is accepted for callers written when they were stored here.
+        ``paramset`` is ignored, with a warning: the values used to be stored in it here, and
+        now come from the :class:`Hamiltonian`, which knows all definitions.
         """
+        if paramset is not None:
+            warnings.warn(
+                "buildVSiteUpdateFunction no longer adds the virtual-site parameters to paramset; "
+                "take them from Hamiltonian.getParameters() after createPotential"
+            )
         # vtype: 2
         vsites_type_2 = [v for v in self.vsites() if v.type == "average2"]
         if len(vsites_type_2) > 0:
