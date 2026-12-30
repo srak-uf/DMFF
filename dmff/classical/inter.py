@@ -4,7 +4,7 @@ import jax.numpy as jnp
 from jax import value_and_grad, vmap
 import numpy as np
 
-from ..utils import pair_buffer_scales, regularize_pairs
+from ..utils import pair_buffer_scales, regularize_pairs, sqrt_zero_grad
 from ..admp.pme import energy_pme
 from ..admp.spatial import v_pbc_shift
 from ..admp.recip import generate_pme_recip, Ck_1, Ck_6
@@ -62,9 +62,8 @@ class LennardJonesForce:
             mask = pair_buffer_scales(pairs[:, :2])
             map_prm = self.map_prm
 
-            eps_m1 = jnp.repeat(epsilon.reshape((-1, 1)), epsilon.shape[0], axis=1)
-            eps_m2 = eps_m1.T
-            eps_mat = jnp.sqrt(eps_m1 * eps_m2 + 1e-32)
+            eps_root = sqrt_zero_grad(epsilon)
+            eps_mat = eps_root[:, None] * eps_root
             sig_m1 = jnp.repeat(sigma.reshape((-1, 1)), sigma.shape[0], axis=1)
             sig_m2 = sig_m1.T
             sig_mat = (sig_m1 + sig_m2) * 0.5
@@ -112,9 +111,8 @@ class LennardJonesLongRangeForce:
     def generate_get_energy(self):
         def get_energy(box, epsilon, sigma, epsfix, sigfix):
 
-            eps_m1 = jnp.repeat(epsilon.reshape((-1, 1)), epsilon.shape[0], axis=1)
-            eps_m2 = eps_m1.T
-            eps_mat = jnp.sqrt(eps_m1 * eps_m2)
+            eps_root = sqrt_zero_grad(epsilon)
+            eps_mat = eps_root[:, None] * eps_root
             sig_m1 = jnp.repeat(sigma.reshape((-1, 1)), sigma.shape[0], axis=1)
             sig_m2 = sig_m1.T
             sig_mat = (sig_m1 + sig_m2) * 0.5
@@ -200,9 +198,8 @@ class LennardJonesPMEForce:
 
             return E_real, potentialshift * mscale
 
-        def get_ljpme_recip_energy(positions, sig_atom, eps_atom, box):
+        def get_ljpme_recip_energy(positions, c_list, box):
             # ci = distribute_dispcoeff(c_list, pairs[:, 0])
-            c_list = 2 * jnp.sqrt(eps_atom * jnp.power(sig_atom, 6))
             ene_recip = self.d6_recip(positions, box, c_list[:, jnp.newaxis])
             return -ene_recip
 
@@ -214,9 +211,8 @@ class LennardJonesPMEForce:
         #     x2 = self.kappa * self.kappa * dr2
         #     g = g_p(x2, 6)
 
-        def get_ljpme_self_energy(sig_atom, eps_atom):
-            c6 = 4 * eps_atom * jnp.power(sig_atom, 6)
-            c6_sum = jnp.sum(c6)
+        def get_ljpme_self_energy(c_list):
+            c6_sum = jnp.sum(c_list ** 2)
             self_energy = self.kappa**6/12 * c6_sum
             return self_energy
 
@@ -225,13 +221,13 @@ class LennardJonesPMEForce:
             mask = pair_buffer_scales(pairs[:, :2])
             map_prm = self.map_prm
 
-            eps_m1 = jnp.repeat(epsilon.reshape((-1, 1)), epsilon.shape[0], axis=1)
-            eps_m2 = eps_m1.T
-            eps_mat = jnp.sqrt(eps_m1 * eps_m2 + 1e-32)
+            eps_root = sqrt_zero_grad(epsilon)
+            eps_mat = eps_root[:, None] * eps_root
             sig_m1 = jnp.repeat(sigma.reshape((-1, 1)), sigma.shape[0], axis=1)
             sig_m2 = sig_m1.T
             sig_mat = (sig_m1 + sig_m2) * 0.5
-            sig_geom_mat = jnp.sqrt(sig_m1 * sig_m2)
+            sig_root = sqrt_zero_grad(sigma)
+            sig_geom_mat = sig_root[:, None] * sig_root
 
             for _map in self.map_nbfix:
                 eps_mat = eps_mat.at[_map[0], _map[1]].set(epsfix[_map[2]])
@@ -252,13 +248,14 @@ class LennardJonesPMEForce:
             sig_geom = sig_geom_mat[prm_pair0, prm_pair1]
 
             # eps_scale = eps * mscale_pair
-            eps_atom = epsilon[map_prm]
             sig_atom = sigma[map_prm]
 
             e_mult, e_shift = get_lj_pme_real_energy(dr_vec, sig, sig_geom, eps, box, mscale_pair)
             E_real = jnp.sum(e_mult * mask)
-            E_recip = get_ljpme_recip_energy(positions, sig_atom, eps_atom, box)
-            E_self = get_ljpme_self_energy(sig_atom, eps_atom)
+            # both from c_list, so that neither has a gradient at epsilon zero
+            c_list = 2 * eps_root[map_prm] * jnp.power(sig_atom, 3)
+            E_recip = get_ljpme_recip_energy(positions, c_list, box)
+            E_self = get_ljpme_self_energy(c_list)
             # print("E_real", E_real)
             # E_real_shift = jnp.sum(e_shift * mask)
             # print("E_real_shift", E_real_shift)
