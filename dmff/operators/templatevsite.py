@@ -1,7 +1,7 @@
 from ..utils import DMFFException
 from .base import BaseOperator
 from ..api.xmlio import XMLIO
-from ..api.vsite import VirtualSite
+from ..api.vsite import VirtualSite, numberVSiteDefinitions
 from ..api.vstools import insertVirtualSites
 from ..api.topology import DMFFTopology
 from ..api.graph import matchTemplate
@@ -20,9 +20,14 @@ class TemplateVSiteOperator(BaseOperator):
 
         self.residue_templates = []
         self.residue_infos = []
-        for residue in ffinfo["Residues"]:
+        # vsidx of the sites of each entry of residue_infos
+        self.vsite_numbers = []
+        number, _ = numberVSiteDefinitions(ffinfo)
+        for nres, residue in enumerate(ffinfo["Residues"]):
             if len(residue["vsites"]) > 0:
                 self.residue_infos.append(residue)
+                self.vsite_numbers.append(
+                    [number.get(("Residues", nres, i)) for i in range(len(residue["vsites"]))])
                 self.residue_templates.append(self.template2graph(residue))
 
     def template2graph(self, template):
@@ -72,6 +77,8 @@ class TemplateVSiteOperator(BaseOperator):
         # get vslist
         vslist = []
         atoms = [a for a in topdata.atoms()]
+        for atom in atoms:
+            atom.meta.pop("template_name", None)
         for residue in topdata.residues():
             rgraph = self.res2graph(topdata, residue.index)
             for nt, tgraph in enumerate(self.residue_templates):
@@ -81,9 +88,13 @@ class TemplateVSiteOperator(BaseOperator):
                     name2idx_template = {}
                     for k, v in matched_dict.items():
                         name2idx_template[v] = k
-                    for vs in self.residue_infos[nt]["vsites"]:
+                        # In a symmetric molecule several matches are possible.
+                        # TemplateATypeOperator has to use this one, or a site
+                        # gets the charge of another definition.
+                        atoms[k].meta["template_name"] = v
+                    for vs, vsidx in zip(self.residue_infos[nt]["vsites"], self.vsite_numbers[nt]):
                         vtype = vs["type"]
-                        idx = str(vs["siteName"])
+                        meta = {"vsidx": vsidx, "template_name": str(vs["siteName"])}
                         if vtype == "average2":
                             a1_name, a2_name = str(vs["atomName1"]), str(vs["atomName2"])
                             vs_name = vs["siteName"]
@@ -96,7 +107,7 @@ class TemplateVSiteOperator(BaseOperator):
                             if isinstance(vs["weight2"], str):
                                 vs["weight2"] = float(vs["weight2"])
                             w1, w2 = vs["weight1"], vs["weight2"]
-                            vsite = VirtualSite(vtype, [a1, a2], [w1, w2])
+                            vsite = VirtualSite(vtype, [a1, a2], [w1, w2], meta=meta)
                             vslist.append(vsite)
                         elif vtype == "average3":
                             a1_name, a2_name, a3_name = str(vs["atomName1"]), str(vs["atomName2"]), str(vs["atomName3"])
@@ -106,7 +117,7 @@ class TemplateVSiteOperator(BaseOperator):
                             a3_idx = name2idx_template[a3_name]
                             a1, a2, a3 = atoms[a1_idx], atoms[a2_idx], atoms[a3_idx]
                             w1, w2, w3 = float(vs["weight1"]), float(vs["weight2"]), float(vs["weight3"])
-                            vsite = VirtualSite(vtype, [a1, a2, a3], [w1, w2, w3])
+                            vsite = VirtualSite(vtype, [a1, a2, a3], [w1, w2, w3], meta=meta)
                             vslist.append(vsite)
                     break
         self.vslist = vslist

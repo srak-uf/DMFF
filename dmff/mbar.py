@@ -27,6 +27,65 @@ import os
 import time
 
 
+def _resolve_batch_size(batch_size):
+    """Frames per chunk; ``None`` falls back to ``$DMFF_ENERGY_BATCH_SIZE``."""
+    if batch_size is None:
+        env = os.environ.get("DMFF_ENERGY_BATCH_SIZE", "").strip()
+        batch_size = int(env) if env else None
+    if batch_size is not None and batch_size <= 0:
+        batch_size = None
+    return batch_size
+
+
+def _map_frames(frame_func, batch_size, *frame_args):
+    """Evaluate ``frame_func`` on every frame.
+
+    ``batch_size=None`` vectorises over all frames at once (``jax.vmap``),
+    the fastest route but one whose memory grows with the number of frames,
+    and under reverse-mode differentiation every intermediate of every
+    frame is kept alive. With an integer, frames are processed ``batch_size``
+    at a time and each chunk is rematerialised (``jax.checkpoint``), so only
+    one chunk's intermediates are resident in both the forward and the
+    backward pass. The result is the same.
+
+    The chunks are a Python loop rather than ``jax.lax.map``: differentiating
+    the PME reciprocal-space scatter inside a scan fails in JAX 0.5
+    ("Slice size at index 0 in gather op is out of range").
+    """
+    n_frames = frame_args[0].shape[0]
+    # None, e.g. the boxes of a system without a cell, is handed on to every frame
+    counts = [a.shape[0] for a in frame_args if a is not None]
+    if any(count != n_frames for count in counts):
+        raise ValueError(f"Inputs differ in their number of frames: {counts}")
+    if batch_size is None or n_frames == 0:
+        return jax.vmap(frame_func)(*frame_args)
+    chunk_func = jax.checkpoint(jax.vmap(frame_func))
+    return jnp.concatenate(
+        [
+            chunk_func(*(None if a is None else a[i : i + batch_size] for a in frame_args))
+            for i in range(0, n_frames, batch_size)
+        ]
+    )
+
+
+def _place_vsites(place, xyz, parameters):
+    """Rebuild the virtual sites of all frames, as a numpy array.
+
+    A neighbor list needs numbers, which the parameters do not have under
+    ``jax.jit``. Lists for any other values would be silently wrong.
+    """
+    parameters = getattr(parameters, "parameters", parameters)
+    fixed = jax.lax.stop_gradient({"VirtualSite": parameters.get("VirtualSite")})
+    if any(isinstance(leaf, jax.core.Tracer) for leaf in jax.tree_util.tree_leaves(fixed)):
+        raise ValueError(
+            "The neighbor lists depend on the virtual-site parameters, which have no value "
+            "inside jax.jit. Call the function of buildTrajEnergyFunction outside of jit (with "
+            "return_input=True), and jit that of buildInputEnergyFunction on the inputs it returns."
+        )
+    with jax.ensure_compile_time_eval():
+        return np.asarray(jax.vmap(lambda pos: place(pos, fixed))(jnp.array(xyz)))
+
+
 def buildTrajEnergyFunction(
     potential_func,
     cov_map,
@@ -38,6 +97,7 @@ def buildTrajEnergyFunction(
     pressure=1.0,
     nblist_workers=None,
     nblist_chunksize=None,
+    batch_size=None,
 ):
     """Build a function ``energy_function(traj, parameters)`` that evaluates
     ``potential_func`` on every frame of an mdtraj trajectory.
@@ -47,7 +107,18 @@ def buildTrajEnergyFunction(
     ``nblist_workers`` processes (default: all CPUs; ``1`` = serial).
     ``nblist_chunksize`` frames are sent to a worker per task (default:
     chosen automatically).
+
+    ``batch_size`` frames are evaluated at a time on the device (default:
+    ``$DMFF_ENERGY_BATCH_SIZE``, or all frames at once when unset); see
+    :func:`_map_frames`.
+
+    With virtual sites, pass the function of :meth:`Potential.getPotentialFunc`
+    itself, or one that keeps its ``place_vsites`` attribute (``jax.jit`` does):
+    the neighbor lists are built from the sites it rebuilds. For the same reason
+    ``energy_function`` then cannot be called inside ``jax.jit``;
+    ``jax.value_and_grad`` is fine.
     """
+    batch_size = _resolve_batch_size(batch_size)
     if useFreud and useRS:
         raise ValueError("Cannot use both Freud and RS neighbor list.")
     if usePBC and not (useFreud or useRS):
@@ -59,6 +130,11 @@ def buildTrajEnergyFunction(
         xyz_np = np.asarray(traj.xyz)
         box_np = np.asarray(traj.unitcell_vectors)
         if usePBC:
+            # The pairs have to belong to the sites the energy is taken with. The
+            # stored ones are rounded, and OpenMM may list them in another order.
+            place = getattr(potential_func, "place_vsites", None)
+            if place is not None:
+                xyz_np = _place_vsites(place, xyz_np, parameters)
             pairs_jax = build_pairs_batch(
                 xyz_np,
                 box_np,
@@ -88,10 +164,12 @@ def buildTrajEnergyFunction(
         print(
             f"Init Energy calc: Memory Usage: {process.memory_info().rss / 1024**2:.2f} MB"
         )
-        eners = jax.vmap(
+        eners = _map_frames(
             lambda pos, box, pairs, vol: potential_func(pos, box, pairs, parameters)
-            + ensemble_cns * pressure * 0.06023 * vol
-        )(pos_list, box_list, pairs_jax, vol_list)
+            + ensemble_cns * pressure * 0.06023 * vol,
+            batch_size,
+            pos_list, box_list, pairs_jax, vol_list,
+        )
         time_ener = time.time() - time_begin
         process = psutil.Process(os.getpid())
 
@@ -113,7 +191,11 @@ def buildInputEnergyFunction(
     potential_func,
     ensemble="nvt",
     pressure=1.0,
+    batch_size=None,
 ):
+    """Same as :func:`buildTrajEnergyFunction` but on precomputed inputs."""
+    batch_size = _resolve_batch_size(batch_size)
+
     def energy_function(pos_list, box_list, pairs_list, vol_list, parameters):
         if ensemble.upper() == "NVT":
             ensemble_cns = 0.0
@@ -125,10 +207,12 @@ def buildInputEnergyFunction(
         print(
             f"Init Energy calc: Memory Usage: {process.memory_info().rss / 1024**2:.2f} MB"
         )
-        eners = jax.vmap(
+        eners = _map_frames(
             lambda pos, box, pairs, vol: potential_func(pos, box, pairs, parameters)
-            + ensemble_cns * pressure * 0.06023 * vol
-        )(pos_list, box_list, pairs_list, vol_list)
+            + ensemble_cns * pressure * 0.06023 * vol,
+            batch_size,
+            pos_list, box_list, pairs_list, vol_list,
+        )
 
         # eners__ = jax.vmap(
         #     lambda pos, box, pairs, vol: potential_func(pos, box, pairs, parameters)
@@ -245,6 +329,12 @@ class OpenMMSampleState(SampleState):
     def calc_energy_frame(self, frame):
         self.ctx.setPositions(frame.openmm_positions(0))
         self.ctx.setPeriodicBoxVectors(*frame.openmm_boxes(0))
+        # Rebuild virtual sites from their parent atoms. Trajectory files store
+        # them with limited precision (xtc: 1e-3 nm), and with charged virtual
+        # sites that rounding changes the energy frame by frame, so the
+        # reference energies would no longer match the sampled Hamiltonian.
+        # No-op for systems without virtual sites.
+        self.ctx.computeVirtualSites()
         state = self.ctx.getState(getEnergy=True)
         vol = frame.unitcell_volumes[0]  # in nm^3
         ener = (

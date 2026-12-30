@@ -28,7 +28,7 @@ def insertVirtualSites(topdata, vsite_list):
             nep = 1
             for atom in residue.atoms():
                 newatom = newtop.addAtom(
-                    atom.name, atom.element, newres, id=atom.id, meta=atom.meta
+                    atom.name, atom.element, newres, id=atom.id, meta=dict(atom.meta)
                 )
                 newatoms.append(newatom)
                 if atom.element is None:
@@ -46,7 +46,7 @@ def insertVirtualSites(topdata, vsite_list):
         aidx = [a.index for a in vs.atoms]
         weights = vs.weights
         vtype = vs.type
-        vmeta = vs.meta
+        vmeta = dict(vs.meta)
         newvsite = VirtualSite(
             vtype, [newatoms[i] for i in aidx], weights, vatom=va, meta=vmeta
         )
@@ -63,7 +63,7 @@ def insertVirtualSites(topdata, vsite_list):
         aidx = [a.index for a in vsite.atoms]
         weights = vsite.weights
         vidx = vsite.vatom.index
-        vmeta = vsite.meta
+        vmeta = dict(vsite.meta)
         new_vsite = VirtualSite(
             vtype,
             [newatoms[i] for i in aidx],

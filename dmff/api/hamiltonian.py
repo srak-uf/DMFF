@@ -3,6 +3,8 @@ import openmm.unit as unit
 from .xmlio import XMLIO
 from .paramset import ParamSet
 from .topology import DMFFTopology
+from .vsite import VSITE_PARAMS, VirtualSite, numberVSiteDefinitions, readSmartsNode
+from .vstools import insertVirtualSites
 from ..operators.templatetype import TemplateATypeOperator
 from ..operators.templatevsite import TemplateVSiteOperator
 from ..utils import DMFFException
@@ -55,31 +57,29 @@ class Potential:
             names = [names]
         if len(names) == 0:
             names = [i for i in self.dmff_potentials.keys()]
+
+        def place_vsites(positions, prms):
+            """Positions of one frame with the virtual sites rebuilt. ``prms`` is
+            the parameter dict or a ParamSet; None takes the initial values."""
+            prms = getattr(prms, "parameters", prms) or {}
+            return self.update_func(positions, prms.get("VirtualSite", None))
+
         if not self.has_aux:
             def efunc(positions, box, pairs, prms):
-                # Extract vsite params if they exist
-                if isinstance(prms, dict):
-                    vsite_params = prms.get("VirtualSite", None)
-                else:
-                    # prms is a ParamSet object
-                    vsite_params = prms.parameters.get("VirtualSite", None) if hasattr(prms, 'parameters') else None
-                pos_update = self.update_func(positions, vsite_params)
+                pos_update = place_vsites(positions, prms)
                 return sum([self.dmff_potentials[name](pos_update, box, pairs, prms) for name in names])
         else:
             def efunc(positions, box, pairs, prms, aux):
-                # Extract vsite params if they exist
-                if isinstance(prms, dict):
-                    vsite_params = prms.get("VirtualSite", None)
-                else:
-                    # prms is a ParamSet object
-                    vsite_params = prms.parameters.get("VirtualSite", None) if hasattr(prms, 'parameters') else None
-                pos_update = self.update_func(positions, vsite_params)
+                pos_update = place_vsites(positions, prms)
                 energy, aux = self.dmff_potentials[names[0]](pos_update, box, pairs, prms, aux)
                 if len(names) > 1:
                     for name in names[1:]:
                         etmp, aux = self.dmff_potentials[name](pos_update, box, pairs, prms, aux)
                         energy = energy + etmp
                 return energy, aux
+
+        if len(list(self.topology.vsites())) > 0:
+            efunc.place_vsites = place_vsites
         return efunc
 
 
@@ -110,6 +110,26 @@ class Hamiltonian:
                 self.generators[key] = _DMFFGenerators[key](
                     ffinfo, self.paramset)
 
+        # virtual-site values, one per definition in XML order
+        self._vsite_number, self._vsite_weights = numberVSiteDefinitions(ffinfo)
+        self._addVSiteParams(vs["type"] for res in ffinfo["Residues"] for vs in res["vsites"])
+
+    def _addVSiteParams(self, vtypes):
+        """Store the values of all definitions of the given site types, once.
+
+        Types that only SMARTS patterns define wait for a topology with such a
+        site, so a pattern nothing matches adds no parameters.
+        """
+        for vtype in vtypes:
+            for name, column in VSITE_PARAMS.get(vtype, {}).items():
+                self.paramset.addField("VirtualSite")
+                if vtype not in self._vsite_weights or name in self.paramset.parameters["VirtualSite"]:
+                    continue
+                values = jnp.array([w[column] for w in self._vsite_weights[vtype]])
+                if vtype in ("2fd", "3fd"):
+                    values = values.reshape((-1, 1))
+                self.paramset.addParameter(values, name, field="VirtualSite")
+
     def getGenerators(self):
         return [g for g in self.generators.values()]
 
@@ -124,15 +144,12 @@ class Hamiltonian:
             topdata = template(topdata)
             # Process VirtualSites from NonbondedForce if they exist
             if "NonbondedForce" in self.ffinfo["Forces"]:
-                from ..operators.smartsvsite import SMARTSVSiteOperator
-                from ..api.vsite import VirtualSite
-                from ..api.vstools import insertVirtualSites
                 try:
                     from rdkit import Chem
                     vsites_to_add = []
                     topatoms = [a for a in topdata.atoms()]
 
-                    for node in self.ffinfo["Forces"]["NonbondedForce"]["node"]:
+                    for inode, node in enumerate(self.ffinfo["Forces"]["NonbondedForce"]["node"]):
                         if node["name"] == "VirtualSite":
                             info = node["attrib"]
                             # Process SMARTS/SMIRKS based vsites similar to SMARTSVSiteOperator
@@ -149,29 +166,8 @@ class Hamiltonian:
                                             atom = topatoms[idx]
                                             alist.append(atom)
 
-                                        # Extract vtype and weights/distance
-                                        vtype_num = int(info.get("vtype", "1"))
-                                        distance = float(info.get("distance", "0.0"))
-
-                                        # Convert vtype number to string format
-                                        vtype_map = {1: "2fd", 2: "3fd", 3: "average2", 4: "average3"}
-                                        vtype = vtype_map.get(vtype_num, "2fd")
-
-                                        # For distance-based vsites (2fd, 3fd), weights list contains distance
-                                        if vtype in ["2fd", "3fd"]:
-                                            wlist = [distance]
-                                        else:
-                                            # For average-based vsites, extract weights
-                                            wlist = []
-                                            widx = 1
-                                            while True:
-                                                key = f"weight{widx}"
-                                                if key not in info:
-                                                    break
-                                                wlist.append(float(info[key]))
-                                                widx += 1
-
-                                        meta = {}
+                                        vtype, wlist = readSmartsNode(info)
+                                        meta = {"vsidx": self._vsite_number.get(("NonbondedForce", inode))}
                                         meta["type"] = info.get("type", "VS")
                                         meta["class"] = info.get("class", "VS")
                                         meta["charge"] = 0.0
@@ -193,7 +189,8 @@ class Hamiltonian:
         has_aux = False
         if "has_aux" in kwargs:
             has_aux = kwargs["has_aux"]
-        update_func = topdata.buildVSiteUpdateFunction(paramset=self.paramset)
+        self._addVSiteParams(v.type for v in topdata.vsites())
+        update_func = topdata.buildVSiteUpdateFunction()
         potential = Potential(topdata, update_func, has_aux=has_aux)
         for key in efuncs:
             potential.add(key, efuncs[key])

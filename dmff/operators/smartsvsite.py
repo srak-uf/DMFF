@@ -2,7 +2,7 @@ from ..utils import DMFFException
 from .base import BaseOperator
 import xml.etree.ElementTree as ET
 from ..api.topology import DMFFTopology
-from ..api.vsite import VirtualSite
+from ..api.vsite import VirtualSite, numberVSiteDefinitions, readWeights
 from ..api.vstools import insertVirtualSites
 try:
     from rdkit import Chem
@@ -15,15 +15,16 @@ class SMARTSVSiteOperator(BaseOperator):
 
     def __init__(self, ffinfo):
         self.infos = []
-        for vsite in ffinfo["Operators"]["SMARTSVSiteOperator"]:
-            self.infos.append(vsite["attrib"])
+        number, _ = numberVSiteDefinitions(ffinfo)
+        for i, vsite in enumerate(ffinfo["Operators"]["SMARTSVSiteOperator"]):
+            self.infos.append((vsite["attrib"], number.get(("Operators", i))))
 
     def operate(self, topdata: DMFFTopology, **kwargs) -> DMFFTopology:
         vslist = []
         topatoms = [a for a in topdata.atoms()]
         for rdmol in topdata.molecules():
             atoms = rdmol.GetAtoms()
-            for info in self.infos:
+            for info, vsidx in self.infos:
                 parser = info["smarts"] if "smarts" in info else info["smirks"]
                 par = Chem.MolFromSmarts(parser)
                 matches = rdmol.GetSubstructMatches(par)
@@ -33,15 +34,8 @@ class SMARTSVSiteOperator(BaseOperator):
                         idx = int(atoms[molidx].GetProp("_Index"))
                         atom = topatoms[idx]
                         alist.append(atom)
-                    wlist = []
-                    widx = 1
-                    while True:
-                        key = f"weight{widx}"
-                        if key not in info:
-                            break
-                        wlist.append(float(info[key]))
-                        widx += 1
-                    meta = {}
+                    wlist = readWeights(info)
+                    meta = {"vsidx": vsidx}
                     meta["type"] = info["type"]
                     meta["class"] = info["class"]
                     meta["charge"] = 0.0
