@@ -84,6 +84,15 @@ def pair_buffer_scales(p):
     )
 
 
+def sqrt_zero_grad(x):
+    """
+    Square root whose gradient at zero is zero instead of infinite, so that a
+    type without Lennard-Jones interactions stays one.
+    """
+    is_zero = x == 0
+    return jnp.where(is_zero, 0.0, jnp.sqrt(jnp.where(is_zero, 1.0, x)))
+
+
 def isinstance_jnp(*args):
     def _check(arg):
         if not isinstance(arg, jnp.ndarray):
