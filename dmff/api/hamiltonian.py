@@ -82,6 +82,13 @@ class Potential:
                         etmp, aux = self.dmff_potentials[name](pos_update, box, pairs, prms, aux)
                         energy = energy + etmp
                 return energy, aux
+
+        def place_vsites(positions, prms):
+            """Positions of one frame with the virtual sites where efunc puts them."""
+            return self.update_func(positions, prms.get("VirtualSite", None))
+
+        if len(list(self.topology.vsites())) > 0:
+            efunc.place_vsites = place_vsites
         return efunc
 
 

@@ -6,6 +6,8 @@ With charged virtual sites that rounding shifts the energy frame by frame, so
 the MBAR reference energies stop matching the Hamiltonian that was sampled and
 the effective sample size drops even when the parameters have not changed.
 """
+import os
+
 import mdtraj as md
 import numpy as np
 import openmm as mm
@@ -116,3 +118,39 @@ def test_vsites_are_rebuilt(tmp_path, shift_nm):
     assert abs(e_raw - e_exact) > 1e-3
 
     assert e_moved == pytest.approx(e_exact, rel=1e-9, abs=1e-6)
+
+
+def test_trajectory_energy_does_not_use_the_stored_sites():
+    """The neighbour list too has to follow the rebuilt sites, also inside a gradient."""
+    import jax
+    import jax.numpy as jnp
+    import mdtraj as md
+    import openmm.app as app
+    import openmm.unit as unit
+    from dmff import Hamiltonian
+    from dmff.mbar import buildTrajEnergyFunction
+
+    data = os.path.join(os.path.dirname(__file__), "..", "data")
+    pdb = app.PDBFile(os.path.join(data, "vsite_mix_block.pdb"))
+    pdb.topology.setPeriodicBoxVectors(np.eye(3) * 3.0 * unit.nanometer)
+    ham = Hamiltonian(os.path.join(data, "vsite_mix_sl_bf4.xml"))
+    pots = ham.createPotential(pdb.topology, nonbondedMethod=app.PME,
+                               nonbondedCutoff=0.5 * unit.nanometer)
+    top, params = pots.topology, ham.paramset.parameters
+    sites = [v.vatom.index for v in top.vsites()]
+    xyz = np.zeros((1, top.getNumAtoms(), 3))
+    xyz[0, [i for i in range(top.getNumAtoms()) if i not in sites]] = (
+        pdb.getPositions(asNumpy=True).value_in_unit(unit.nanometer))
+    placed = np.array(pots.update_func(jnp.asarray(xyz[0]), params["VirtualSite"]))[None]
+
+    def energy(stored):
+        traj = md.Trajectory(stored, None, unitcell_lengths=np.full((1, 3), 3.0),
+                             unitcell_angles=np.full((1, 3), 90.0))
+        func = buildTrajEnergyFunction(pots.getPotentialFunc(), pots.meta["cov_map"], 0.5,
+                                       useFreud=False, useRS=True, nblist_workers=1)
+        return jax.value_and_grad(lambda p: func(traj, p)[0])(params)
+
+    (e_far, g_far), (e_placed, g_placed) = energy(xyz), energy(placed)
+    assert float(e_far) == pytest.approx(float(e_placed), abs=1e-6)
+    np.testing.assert_allclose(g_far["NonbondedForce"]["charge"],
+                               g_placed["NonbondedForce"]["charge"], rtol=1e-6)

@@ -104,6 +104,12 @@ def buildTrajEnergyFunction(
         xyz_np = np.asarray(traj.xyz)
         box_np = np.asarray(traj.unitcell_vectors)
         if usePBC:
+            # The pairs have to belong to the sites the energy is taken with. The
+            # stored ones are rounded, and OpenMM may list them in another order.
+            place = getattr(potential_func, "place_vsites", None)
+            if place is not None:
+                fixed = jax.lax.stop_gradient(parameters)
+                xyz_np = np.asarray(jax.vmap(lambda pos: place(pos, fixed))(jnp.array(xyz_np)))
             pairs_jax = build_pairs_batch(
                 xyz_np,
                 box_np,
