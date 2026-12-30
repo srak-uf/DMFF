@@ -799,6 +799,7 @@ class NonbondedGenerator:
         self.lj14scale = float(
             self.ffinfo["Forces"]["NonbondedForce"]["meta"].get("lj14scale", 0.5))
         self.key_type = None
+        self._foreign_topologies = None  # see createPotential
         self.type_to_charge = {}
 
         self.charge_in_residue = False
@@ -962,13 +963,23 @@ class NonbondedGenerator:
 
         # Add or update charges in paramset
         if paramset is not None and self.charge_in_residue and actual_charge_values:
+            particles = [atom for residue in self.ffinfo["Residues"] for atom in residue["particles"]]
+            # A topology typed by another force field counts its atoms differently.
+            # That works alone, but not with others: they all read one array.
+            foreign = any(
+                cidx >= len(particles) or particles[cidx]["type"] != atom.meta["type"]
+                for cidx, atom in zip(actual_cidx, topdata.atoms())
+            )
+            if self._foreign_topologies not in (None, foreign):
+                raise DMFFException(
+                    "The atom types of one topology were assigned by another force field than those "
+                    "of the others. Use a Hamiltonian of its own for it, or assign them again."
+                )
+            self._foreign_topologies = foreign
             # One value per atom of the XML, also of residues this topology does
             # not have: potentials of other topologies read the same array.
-            charges = [
-                float(atom.get("charge", 0.0))
-                for residue in self.ffinfo["Residues"] for atom in residue["particles"]
-            ]
-            # a topology typed by another force field may count further
+            charges = [float(atom.get("charge", 0.0)) for atom in particles]
+            # the other force field may be larger
             charges += [0.0] * (max(actual_cidx) + 1 - len(charges))
             for cidx, value in zip(actual_cidx[::-1], actual_charge_values[::-1]):
                 charges[cidx] = value

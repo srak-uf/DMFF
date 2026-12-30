@@ -10,6 +10,7 @@ import openmm.unit as unit
 import pytest
 
 from dmff import Hamiltonian
+from dmff.utils import DMFFException
 
 DATA = os.path.join(os.path.dirname(__file__), "..", "data")
 # sulfolane and BF4-, both with charged virtual sites
@@ -83,3 +84,22 @@ def test_a_topology_typed_by_a_larger_force_field(tmp_path):
     small.createPotential(typed, nonbondedMethod=app.NoCutoff)
     np.testing.assert_allclose(small.getParameters()["NonbondedForce"]["charge"],
                                full.getParameters()["NonbondedForce"]["charge"])
+    # again is fine, but not together with one typed by the small force field itself
+    small.createPotential(typed, nonbondedMethod=app.NoCutoff)
+    with pytest.raises(DMFFException, match="another force field"):
+        small.createPotential(_system("block", keep="SL")[0],
+                              nonbondedMethod=app.NoCutoff)
+
+
+def test_topologies_counted_in_another_order_are_not_mixed(tmp_path):
+    tree = ET.parse(XML)
+    residues = tree.getroot().find("Residues")
+    residues[:] = residues[::-1]
+    tree.write(tmp_path / "reversed.xml")
+    topology = _system("block")[0]
+    typed = Hamiltonian(str(tmp_path / "reversed.xml")).createPotential(
+        topology, nonbondedMethod=app.NoCutoff).topology
+    ham = Hamiltonian(XML)
+    ham.createPotential(topology, nonbondedMethod=app.NoCutoff)
+    with pytest.raises(DMFFException, match="another force field"):
+        ham.createPotential(typed, nonbondedMethod=app.NoCutoff)
