@@ -180,3 +180,34 @@ class TestBuildPairsBatch:
             assert scales.sum() == n_real
             # padded rows carry the dummy index in every column
             assert (got[f][n_real:] == coords.shape[1]).all()
+
+
+@pytest.mark.parametrize("box", [
+    [[2.0, 0.0, 0.0], [0.0, 2.2, 0.0], [0.0, 0.0, 1.8]],
+    [[2.0, 0.0, 0.0], [0.0, 2.2, 0.0], [-0.8, 0.0, 1.8]],
+    [[2.0, 0.0, 0.0], [0.7, 2.2, 0.0], [-0.8, 0.5, 1.8]],
+    [[0.0, 2.0, 0.0], [-2.2, 0.7, 0.0], [-0.5, -0.8, 1.8]],
+], ids=["orthorhombic", "monoclinic", "triclinic", "rotated"])
+@pytest.mark.parametrize("wrapped", [True, False])
+@pytest.mark.parametrize("backend", ["freud", "rs"])
+def test_pairs_of_any_box(box, wrapped, backend):
+    """The pairs are those within the cutoff over all neighboring images."""
+    from dmff.common.nblist import NeighborListRS, build_pairs_batch
+    box, rcut, n_atoms = np.array(box), 0.6, 200
+    rng = np.random.default_rng(0)
+    coords = rng.random((n_atoms, 3)) @ box
+    images = np.array(list(np.ndindex(3, 3, 3))) - 1
+    delta = coords[:, None] - coords[None]
+    dist = np.linalg.norm(delta[:, :, None] + images @ box, axis=-1).min(axis=-1)
+    expected = {(i, j) for i, j in np.argwhere(dist < rcut) if i < j}
+    if not wrapped:
+        coords = coords + rng.integers(-3, 4, (n_atoms, 3)) @ box
+
+    cov_map = np.zeros((n_atoms, n_atoms), dtype=int)
+    batch = build_pairs_batch(
+        coords[None], box, rcut, cov_map, backend=backend, n_workers=1, show_progress=False)[0]
+    neighbor_list = {"freud": NeighborListFreud, "rs": NeighborListRS}[backend]
+    single = np.asarray(neighbor_list(box, rcut, cov_map, padding=False).allocate(coords))
+    for pairs in (batch, single):
+        assert len(pairs) == len(expected)
+        assert {(i, j) for i, j in pairs[:, :2]} == expected

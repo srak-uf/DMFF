@@ -11,6 +11,8 @@ All notable changes to this project will be documented in this file.
 - `NeighborListFreud.allocate` / `NeighborListRS.allocate` share the picklable helpers `_freud_raw_pairs` / `_rs_raw_pairs` with the batch builder.
 
 ### Fixed
+- The freud neighbor lists (`NeighborListFreud`, `NeighborList`, `build_pairs_batch(backend="freud")` and `buildTrajEnergyFunction` with its default `useFreud=True`) are right in monoclinic and triclinic boxes, and for atoms several boxes away. The box vectors were handed to freud as rows instead of columns, and the atoms were not wrapped, so pairs within the cutoff were missing and others were added, and energies and forces were wrong without an error. Orthorhombic boxes with atoms in or near them were right, and so were the neighborlist_rs lists.
+- These lists now raise `The AABBQuery r_max is too large for this box` in a tilted box if the cutoff is more than half the distance between two opposite faces, as they did in an orthorhombic one. The minimum image of the energy functions is not reliable beyond that either.
 - `NonbondedForce` potentials made from one `Hamiltonian` for several topologies keep their own charge assignment. All of them used that of the last topology, so the energy of the others was wrong without an error when the molecules came in another order or number.
 - `NonbondedForce` with charges in the residues works for a topology that has only some of the residues. `paramset["NonbondedForce"]["charge"]` always has one value per atom of the XML. Topologies typed by different force fields are refused in one `Hamiltonian`, as they count the charges differently.
 
