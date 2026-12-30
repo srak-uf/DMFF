@@ -10,6 +10,10 @@ All notable changes to this project will be documented in this file.
 - `buildTrajEnergyFunction` builds the pair lists of all frames with `build_pairs_batch` instead of one frame at a time; new arguments `nblist_workers` (default: all CPUs, `1` = serial) and `nblist_chunksize`. Frame coordinates / boxes are read directly from `traj.xyz` / `traj.unitcell_vectors` instead of iterating over mdtraj frames.
 - `NeighborListFreud.allocate` / `NeighborListRS.allocate` share the picklable helpers `_freud_raw_pairs` / `_rs_raw_pairs` with the batch builder.
 
+### Fixed
+- `NonbondedForce` potentials made from one `Hamiltonian` for several topologies keep their own charge assignment. All of them used that of the last topology, so the energy of the others was wrong without an error when the molecules came in another order or number.
+- `NonbondedForce` with charges in the residues works for a topology that has only some of the residues. `paramset["NonbondedForce"]["charge"]` always has one value per atom of the XML. Topologies typed by different force fields are refused in one `Hamiltonian`, as they count the charges differently.
+
 ## [0.2.0] - 2026-04-07
 ### Added
 - Lennard-Jones PME implementation
