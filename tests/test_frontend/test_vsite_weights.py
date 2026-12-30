@@ -30,7 +30,7 @@ from dmff import Hamiltonian
 from dmff.api.topology import DMFFTopology
 from dmff.api.vsite import VirtualSite
 from dmff.api.vstools import insertVirtualSites
-from dmff.operators import SMARTSVSiteOperator, TemplateVSiteOperator
+from dmff.operators import SMARTSVSiteOperator, TemplateATypeOperator, TemplateVSiteOperator
 
 DATA = os.path.join(os.path.dirname(__file__), "..", "data")
 XML = os.path.join(DATA, "vsite_mix_sl_bf4.xml")
@@ -273,12 +273,16 @@ def test_smarts_sites_use_the_values_of_the_force_field():
 
     dimer = os.path.join(DATA, "dimer")
     ham = Hamiltonian(os.path.join(dimer, "forcefield.xml"))
-    params = ham.paramset.parameters["VirtualSite"]
-    npt.assert_allclose(params["vsite_dist_type_2fd"], [[0.16], [0.18]])
-    npt.assert_allclose(params["vsite_dist_type_3fd"], [[0.04]])
+    # nothing to fit until a topology has such a site
+    assert "VirtualSite" not in ham.paramset.parameters
     mol = Chem.MolFromMolFile(os.path.join(dimer, "ligand.mol"), removeHs=False)
     top = SMARTSVSiteOperator(ham.ffinfo)(DMFFTopology(from_rdmol=mol))
     assert {v.type for v in top.vsites()} == {"2fd", "3fd"}
+    ham.generators = {}  # the sites only: no atom types or charges assigned here
+    ham.createPotential(top)
+    params = ham.paramset.parameters["VirtualSite"]
+    npt.assert_allclose(params["vsite_dist_type_2fd"], [[0.16], [0.18]])
+    npt.assert_allclose(params["vsite_dist_type_3fd"], [[0.04]])
     update = top.buildVSiteUpdateFunction()
     pos = jnp.asarray(np.random.default_rng(0).normal(size=(top.getNumAtoms(), 3)))
     npt.assert_allclose(update(pos, params), update(pos, None), atol=1e-12)
@@ -295,3 +299,45 @@ def test_too_few_values_are_refused():
     pots, params, pos = _dmff_setup(pdb)
     with pytest.raises(ValueError, match="uses definition number 7"):
         pots.update_func(pos, {"vsite_w2_type_2": params["vsite_w2_type_2"][:6]})
+
+
+# --------------------------------------------- topologies meeting other force fields
+def test_joined_topologies_take_the_numbers_of_the_joint_force_field(tmp_path):
+    tree = ET.parse(XML)
+    residues = tree.getroot().find("Residues")
+    residues.remove(residues[0])
+    tree.write(tmp_path / "sl.xml")
+    alone = Hamiltonian(str(tmp_path / "sl.xml")).ffinfo
+    pdb = app.PDBFile(os.path.join(DATA, "vsite_mix_block.pdb"))
+    joint = DMFFTopology()
+    for keep in (0, 1):
+        part = app.Modeller(pdb.topology, pdb.getPositions())
+        part.delete([r for i, r in enumerate(pdb.topology.residues()) if i != keep])
+        joint.add(TemplateVSiteOperator(alone)(DMFFTopology(from_top=part.topology)))
+    assert [v.meta["vsidx"] for v in joint.vsites()] == [0, 1, 0, 1]
+
+    # sulfolane comes after the six sites of BF4- here
+    ham = Hamiltonian(XML)
+    joint = TemplateATypeOperator(ham.ffinfo)(joint)
+    assert sorted(v.meta["vsidx"] for v in joint.vsites()) == [6, 6, 7, 7]
+    update = joint.buildVSiteUpdateFunction()
+    pos = jnp.asarray(np.random.default_rng(0).normal(size=(joint.getNumAtoms(), 3)))
+    npt.assert_allclose(update(pos, ham.paramset.parameters["VirtualSite"]), update(pos, None), atol=1e-12)
+
+
+def test_another_force_field_can_assign_the_types_again(tmp_path):
+    """Its atom names and charges differ; nothing of the first one may stay."""
+    tree = ET.parse(XML)
+    for residue in tree.getroot().find("Residues"):
+        for node in residue.iter():
+            for key in ("name", "siteName", "atomName1", "atomName2"):
+                if node is not residue and node.get(key) is not None:
+                    node.set(key, "Q" + node.get(key))
+        for atom in residue.findall("Atom"):
+            atom.set("charge", "0.5")
+    tree.write(tmp_path / "other.xml")
+    pdb = app.PDBFile(os.path.join(DATA, "vsite_mix_alt.pdb"))
+    first = Hamiltonian(XML).ffinfo
+    top = TemplateATypeOperator(first)(TemplateVSiteOperator(first)(DMFFTopology(from_top=pdb.topology)))
+    top = TemplateATypeOperator(Hamiltonian(str(tmp_path / "other.xml")).ffinfo)(top)
+    assert {float(a.meta["charge"]) for a in top.atoms()} == {0.5}

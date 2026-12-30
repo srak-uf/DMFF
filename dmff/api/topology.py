@@ -217,7 +217,7 @@ class DMFFTopology:
             self._vsites.append(
                 VirtualSite(vtype, [newatoms[i] for i in aidx],
                             weights,
-                            vatom=vatom, meta=vsite.meta))
+                            vatom=vatom, meta=dict(vsite.meta)))
 
         atoms = [a for a in self.atoms()]
 
@@ -446,7 +446,7 @@ class DMFFTopology:
             return jnp.array(covalent_map)
         return covalent_map
 
-    def buildVSiteUpdateFunction(self):
+    def buildVSiteUpdateFunction(self, paramset=None):
         """Build ``update_pos(pos, vsite_params=None)`` that places the virtual sites.
 
         ``pos`` is (n_atoms, 3) in nm. ``vsite_params`` is the ``"VirtualSite"`` dict of a
@@ -455,6 +455,9 @@ class DMFFTopology:
         ``vsite_dist_type_2fd``, ``vsite_dist_type_3fd``: distances in nm, shape (n_def, 1)).
         Every site takes the value of its own definition. With ``None`` the values the sites
         were created with are used. Returns the positions (n_atoms, 3) with the sites rebuilt.
+
+        ``paramset`` is ignored: the values come from the :class:`Hamiltonian`, which knows
+        all definitions. It is accepted for callers written when they were stored here.
         """
         # vtype: 2
         vsites_type_2 = [v for v in self.vsites() if v.type == "average2"]

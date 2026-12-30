@@ -113,11 +113,21 @@ class Hamiltonian:
                     ffinfo, self.paramset)
 
         # virtual-site values, one per definition in XML order
-        self._vsite_number, vsite_weights = numberVSiteDefinitions(ffinfo)
-        for vtype, weights in vsite_weights.items():
-            self.paramset.addField("VirtualSite")
-            for name, column in VSITE_PARAMS[vtype].items():
-                values = jnp.array([w[column] for w in weights])
+        self._vsite_number, self._vsite_weights = numberVSiteDefinitions(ffinfo)
+        self._addVSiteParams(vs["type"] for res in ffinfo["Residues"] for vs in res["vsites"])
+
+    def _addVSiteParams(self, vtypes):
+        """Store the values of all definitions of the given site types, once.
+
+        Types that only SMARTS patterns define wait for a topology with such a
+        site, so a pattern nothing matches adds no parameters.
+        """
+        for vtype in vtypes:
+            for name, column in VSITE_PARAMS.get(vtype, {}).items():
+                self.paramset.addField("VirtualSite")
+                if vtype not in self._vsite_weights or name in self.paramset.parameters["VirtualSite"]:
+                    continue
+                values = jnp.array([w[column] for w in self._vsite_weights[vtype]])
                 if vtype in ("2fd", "3fd"):
                     values = values.reshape((-1, 1))
                 self.paramset.addParameter(values, name, field="VirtualSite")
@@ -181,6 +191,7 @@ class Hamiltonian:
         has_aux = False
         if "has_aux" in kwargs:
             has_aux = kwargs["has_aux"]
+        self._addVSiteParams(v.type for v in topdata.vsites())
         update_func = topdata.buildVSiteUpdateFunction()
         potential = Potential(topdata, update_func, has_aux=has_aux)
         for key in efuncs:

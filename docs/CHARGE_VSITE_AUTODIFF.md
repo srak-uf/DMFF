@@ -151,7 +151,7 @@ charge_grads, vsite_grads = grad_fn(original_charges, original_weights)
 
 2. **`DMFFTopology.buildVSiteUpdateFunction()`**: Returns `update_pos(pos, vsite_params=None)`
    - Every site takes the value of its own definition from `vsite_params`
-   - Symmetric atoms (the F atoms of BF4-) can be matched to the template differently than in OpenMM, so give equivalent sites equal weights
+   - Symmetric atoms (the F atoms of BF4-) can be matched to the template differently than in OpenMM. The two then agree only if exchanging equivalent atoms leaves all sites where they are: equivalent sites need equal weights, and a site between two equivalent atoms needs `weight2 = 0.5`. Do not optimize the weights of such sites one by one
 
 3. **`Potential.getPotentialFunc()`**: Updated to extract and pass virtual site parameters
    - The returned energy function now properly handles vsite params from the parameters dictionary

@@ -4,6 +4,7 @@ from .base import BaseOperator
 from ..api.graph import matchTemplate
 from ..utils import DMFFException
 from ..api.topology import DMFFTopology, Residue
+from ..api.vsite import numberVSiteDefinitions
 import openmm.app as app
 
 
@@ -21,6 +22,12 @@ class TemplateATypeOperator(BaseOperator):
         for resinfo in ffinfo["Residues"]:
             self.templates.append(self.generate_template(resinfo))
         self.residues = ffinfo["Residues"]
+        # per residue template: site name -> number of its definition
+        number, _ = numberVSiteDefinitions(ffinfo)
+        self.vsite_numbers = [
+            {vs["siteName"]: number.get(("Residues", i, j)) for j, vs in enumerate(res["vsites"])}
+            for i, res in enumerate(ffinfo["Residues"])
+        ]
 
     def generate_template(self, resinfo):
         graph = nx.Graph()
@@ -90,13 +97,27 @@ class TemplateATypeOperator(BaseOperator):
     def match_all(self, topdata: DMFFTopology, templates):
         residues = [r for r in topdata.residues()]
         atoms = [a for a in topdata.atoms()]
+        vsites = {v.vatom.index: v for v in topdata.vsites()}
         for res in residues:
             graph = self.generate_residue_graph(topdata, res)
+            # Keep the template atoms TemplateVSiteOperator chose. They mean
+            # nothing to another force field, so without a match, match afresh.
+            attempts = list(enumerate(templates))
+            if any(name is not None for _, name in graph.nodes(data="template_name")):
+                attempts += [(ntemp, None) for ntemp in range(len(templates))]
             all_fail = True
-            for ntemp, template in enumerate(templates):
-                is_matched, _, atype_dict = matchTemplate(graph, template)
+            for ntemp, template in attempts:
+                if template is None:
+                    template = templates[ntemp]
+                    nx.set_node_attributes(graph, None, "template_name")
+                is_matched, match_dict, atype_dict = matchTemplate(graph, template)
                 if is_matched:
                     all_fail = False
+                    # the numbers of this force field, which need not be the
+                    # one the sites were made with (joined topologies)
+                    for key, name in match_dict.items():
+                        if key in vsites:
+                            vsites[key].meta["vsidx"] = self.vsite_numbers[ntemp][name]
                     # move attribs
                     for key in atype_dict.keys():
                         for key2 in atype_dict[key]:
