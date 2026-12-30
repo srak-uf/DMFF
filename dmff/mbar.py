@@ -74,15 +74,16 @@ def _place_vsites(place, xyz, parameters):
     A neighbor list needs numbers, which the parameters do not have under
     ``jax.jit``. Lists for any other values would be silently wrong.
     """
-    parameters = getattr(parameters, "parameters", parameters)
-    fixed = jax.lax.stop_gradient({"VirtualSite": parameters.get("VirtualSite")})
-    if any(isinstance(leaf, jax.core.Tracer) for leaf in jax.tree_util.tree_leaves(fixed)):
-        raise ValueError(
-            "The neighbor lists depend on the virtual-site parameters, which have no value "
-            "inside jax.jit. Call the function of buildTrajEnergyFunction outside of jit (with "
-            "return_input=True), and jit that of buildInputEnergyFunction on the inputs it returns."
-        )
+    parameters = getattr(parameters, "parameters", parameters) or {}
+    # inside, or constants would become tracers when only other parameters are traced
     with jax.ensure_compile_time_eval():
+        fixed = jax.lax.stop_gradient({"VirtualSite": parameters.get("VirtualSite")})
+        if any(isinstance(leaf, jax.core.Tracer) for leaf in jax.tree_util.tree_leaves(fixed)):
+            raise ValueError(
+                "The neighbor lists depend on the virtual-site parameters, which have no value "
+                "inside jax.jit. Call the function of buildTrajEnergyFunction outside of jit (with "
+                "return_input=True), and jit that of buildInputEnergyFunction on the inputs it returns."
+            )
         return np.asarray(jax.vmap(lambda pos: place(pos, fixed))(jnp.array(xyz)))
 
 
@@ -115,8 +116,8 @@ def buildTrajEnergyFunction(
     With virtual sites, pass the function of :meth:`Potential.getPotentialFunc`
     itself, or one that keeps its ``place_vsites`` attribute (``jax.jit`` does):
     the neighbor lists are built from the sites it rebuilds. For the same reason
-    ``energy_function`` then cannot be called inside ``jax.jit``;
-    ``jax.value_and_grad`` is fine.
+    ``energy_function`` then cannot be called inside ``jax.jit`` with the
+    virtual-site parameters among the traced ones; ``jax.value_and_grad`` is fine.
     """
     batch_size = _resolve_batch_size(batch_size)
     if useFreud and useRS:

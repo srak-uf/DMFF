@@ -156,6 +156,10 @@ def test_trajectory_energy_does_not_use_the_stored_sites():
         # the inputs made outside can be used there
         with pytest.raises(ValueError, match="buildInputEnergyFunction"):
             jax.jit(lambda p: func(traj, p))(params)
+        # with fixed weights nothing is missing
+        fixed_sites = jax.jit(lambda p: func(traj, {**p, "VirtualSite": params["VirtualSite"]}))
+        others = {k: v for k, v in params.items() if k != "VirtualSite"}
+        assert float(fixed_sites(others)[0]) == pytest.approx(plain, abs=1e-4)
         _, *inputs = func(traj, params, return_input=True)
         inner = jax.jit(buildInputEnergyFunction(pots.getPotentialFunc()))
         assert float(inner(*inputs, params)[0]) == pytest.approx(plain, abs=1e-4)
@@ -165,3 +169,13 @@ def test_trajectory_energy_does_not_use_the_stored_sites():
     assert float(e_far) == pytest.approx(float(e_placed), abs=1e-6)
     np.testing.assert_allclose(g_far["NonbondedForce"]["charge"],
                                g_placed["NonbondedForce"]["charge"], rtol=1e-6)
+
+
+def test_sites_are_placed_without_any_parameters():
+    from dmff.mbar import _place_vsites
+
+    xyz = np.arange(12.0).reshape((2, 2, 3))
+    for parameters in (None, {}):
+        placed = _place_vsites(
+            lambda pos, prms: pos if prms["VirtualSite"] is None else 0 * pos, xyz, parameters)
+        np.testing.assert_allclose(placed, xyz)
