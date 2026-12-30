@@ -38,8 +38,12 @@ def _freud_raw_pairs(coords, box, rcut):
     """
     if freud is None:
         raise ImportError("Freud not installed.")
-    fbox = freud.box.Box.from_matrix(np.asarray(box))
-    coords = np.asarray(coords)
+    # freud takes the box vectors as columns, DMFF has them as rows. It also turns
+    # the box to have the first one along x, and needs the atoms inside of it.
+    box = np.asarray(box, dtype=np.float64)
+    fbox = freud.box.Box.from_matrix(box.T)
+    frac = np.asarray(coords) @ np.linalg.inv(box)
+    coords = (frac - np.round(frac)) @ fbox.to_matrix().T
     aq = freud.locality.AABBQuery(fbox, coords)
     res = aq.query(coords, dict(r_max=rcut, exclude_ii=True))
     nlist = res.toNeighborList()
@@ -170,7 +174,7 @@ class NeighborListFreud:
         if freud is None:
             raise ImportError("Freud not installed.")
         self.box = np.asarray(box)
-        self.fbox = freud.box.Box.from_matrix(self.box)
+        self.fbox = freud.box.Box.from_matrix(self.box.T)
         self.rcut = rcut
         self.capacity_multiplier = None
         self.padding = padding
