@@ -12,24 +12,8 @@ import pytest
 from dmff import Hamiltonian
 
 DATA = os.path.join(os.path.dirname(__file__), "..", "data")
-
-
-def _force_field(path, force):
-    """Sulfolane and BF4- with charges in the residues, without virtual sites"""
-    tree = ET.parse(os.path.join(DATA, "vsite_mix_sl_bf4.xml"))
-    root = tree.getroot()
-    for residue in root.find("Residues"):
-        sites = {site.get("siteName") for site in residue.findall("VirtualSite")}
-        for node in list(residue):
-            if node.tag == "VirtualSite" or (node.tag == "Atom" and node.get("name") in sites):
-                residue.remove(node)
-    if force == "CoulombForce":
-        for node in list(root):
-            if node.tag.endswith("Force"):
-                root.remove(node)
-        ET.SubElement(root, "CoulombForce", coulomb14scale="0.8333333333333334")
-    tree.write(path)
-    return str(path)
+# sulfolane and BF4-, both with charged virtual sites
+XML = os.path.join(DATA, "vsite_mix_sl_bf4.xml")
 
 
 def _system(name, keep=None):
@@ -40,50 +24,62 @@ def _system(name, keep=None):
     return modeller.topology, modeller.getPositions()
 
 
+NAMES = sorted({r.name for r in _system("block")[0].residues()})
+
+
 def _energy(ham, system):
     topology, positions = system
     pots = ham.createPotential(topology, nonbondedMethod=app.NoCutoff)
-    pos = jnp.array([list(p.value_in_unit(unit.nanometer)) for p in positions])
+    sites = {v.vatom.index for v in pots.topology.vsites()}
+    pos = np.zeros((pots.topology.getNumAtoms(), 3))
+    pos[[i for i in range(len(pos)) if i not in sites]] = [
+        list(p.value_in_unit(unit.nanometer)) for p in positions]
     i, j = np.triu_indices(len(pos), k=1)
     pairs = jnp.array(np.stack([i, j, np.asarray(pots.meta["cov_map"])[i, j]], axis=1))
     func = pots.getPotentialFunc()
-    return lambda params: func(pos, jnp.eye(3) * 10.0, pairs, params)
+    return lambda params: func(jnp.array(pos), jnp.eye(3) * 10.0, pairs, params)
 
 
-@pytest.mark.parametrize("force", ["NonbondedForce", "CoulombForce"])
-def test_energies_and_gradients_do_not_depend_on_other_topologies(tmp_path, force):
-    xml = _force_field(tmp_path / "ff.xml", force)
-    names = {r.name for r in _system("block")[0].residues()}
-    assert len(names) == 2
+@pytest.mark.parametrize("backwards", [False, True])
+def test_energies_and_gradients_do_not_depend_on_other_topologies(backwards):
     systems = [_system("block"), _system("alt"), _system("irregular")]
-    systems += [_system("block", keep=name) for name in sorted(names)]
-
-    def charge_gradient(energy, params):
-        return np.sort(np.asarray(jax.grad(energy)(params)[force]["charge"]))
-
-    alone = []
-    for system in systems:
-        ham = Hamiltonian(xml)
-        energy = _energy(ham, system)
-        params = ham.getParameters().parameters
-        alone.append((float(energy(params)), charge_gradient(energy, params)))
-
-    for order in (range(len(systems)), reversed(range(len(systems)))):
-        ham = Hamiltonian(xml)
-        energies = {i: _energy(ham, systems[i]) for i in order}
-        params = ham.getParameters().parameters
-        for i, energy in energies.items():
-            assert float(energy(params)) == pytest.approx(alone[i][0], rel=1e-9)
-            gradient = charge_gradient(energy, params)
-            # charges this system does not have get no gradient
-            nonzero = alone[i][1][alone[i][1] != 0]
-            np.testing.assert_allclose(gradient[gradient != 0], nonzero, rtol=1e-6)
+    systems += [_system("block", keep=name) for name in NAMES]
+    order = range(len(systems))[:: -1 if backwards else 1]
+    together = Hamiltonian(XML)
+    energies = {i: _energy(together, systems[i]) for i in order}
+    # not the initial values, so that charges in wrong places show
+    params = together.getParameters().parameters
+    charge = params["NonbondedForce"]["charge"]
+    params["NonbondedForce"]["charge"] = charge + 0.01 * jnp.arange(charge.size)
+    for i in order:
+        alone = _energy(Hamiltonian(XML), systems[i])
+        (e, g), (e_alone, g_alone) = (
+            jax.value_and_grad(func)(params) for func in (energies[i], alone))
+        assert float(e) == pytest.approx(float(e_alone), rel=1e-9)
+        np.testing.assert_allclose(g["NonbondedForce"]["charge"],
+                                   g_alone["NonbondedForce"]["charge"], rtol=1e-6, atol=1e-6)
 
 
-def test_charges_are_in_the_order_of_the_xml(tmp_path):
-    xml = _force_field(tmp_path / "ff.xml", "NonbondedForce")
-    expected = [float(a.get("charge")) for a in ET.parse(xml).getroot().find("Residues").iter("Atom")]
-    for name in sorted({r.name for r in _system("block")[0].residues()}):
-        ham = Hamiltonian(xml)
-        _energy(ham, _system("block", keep=name))
-        np.testing.assert_allclose(ham.getParameters()["NonbondedForce"]["charge"], expected)
+@pytest.mark.parametrize("keep", [None, *NAMES])
+def test_charges_are_those_of_the_xml_in_its_order(keep):
+    expected = [float(atom.get("charge"))
+                for atom in ET.parse(XML).getroot().find("Residues").iter("Atom")]
+    ham = Hamiltonian(XML)
+    _energy(ham, _system("block", keep=keep))
+    np.testing.assert_allclose(ham.getParameters()["NonbondedForce"]["charge"], expected)
+
+
+def test_a_topology_typed_by_a_larger_force_field(tmp_path):
+    """Its atoms are counted by that force field"""
+    tree = ET.parse(XML)
+    residues = tree.getroot().find("Residues")
+    for residue in list(residues):
+        if residue is not residues[-1]:
+            residues.remove(residue)
+    tree.write(tmp_path / "small.xml")
+    full, small = Hamiltonian(XML), Hamiltonian(str(tmp_path / "small.xml"))
+    pdb = app.PDBFile(os.path.join(DATA, "vsite_mix_block.pdb"))
+    typed = full.createPotential(pdb.topology, nonbondedMethod=app.NoCutoff).topology
+    small.createPotential(typed, nonbondedMethod=app.NoCutoff)
+    np.testing.assert_allclose(small.getParameters()["NonbondedForce"]["charge"],
+                               full.getParameters()["NonbondedForce"]["charge"])

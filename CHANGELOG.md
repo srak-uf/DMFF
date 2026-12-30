@@ -11,7 +11,7 @@ All notable changes to this project will be documented in this file.
 - `NeighborListFreud.allocate` / `NeighborListRS.allocate` share the picklable helpers `_freud_raw_pairs` / `_rs_raw_pairs` with the batch builder.
 
 ### Fixed
-- Potentials made from one `Hamiltonian` for several topologies keep their own charge assignment. All of them used that of the last topology, so the energy of the others was wrong without an error when the molecules came in another order or number.
+- `NonbondedForce` potentials made from one `Hamiltonian` for several topologies keep their own charge assignment. All of them used that of the last topology, so the energy of the others was wrong without an error when the molecules came in another order or number.
 - `NonbondedForce` with charges in the residues works for a topology that has only some of the residues. `paramset["NonbondedForce"]["charge"]` always has one value per atom of the XML.
 
 ## [0.2.0] - 2026-04-07
