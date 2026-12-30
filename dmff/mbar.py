@@ -52,10 +52,12 @@ def _map_frames(frame_func, batch_size, *frame_args):
     the PME reciprocal-space scatter inside a scan fails in JAX 0.5
     ("Slice size at index 0 in gather op is out of range").
     """
-    if batch_size is None:
+    n_frames = frame_args[0].shape[0]
+    if any(a.shape[0] != n_frames for a in frame_args):
+        raise ValueError(f"Inputs differ in their number of frames: {[a.shape[0] for a in frame_args]}")
+    if batch_size is None or n_frames == 0:
         return jax.vmap(frame_func)(*frame_args)
     chunk_func = jax.checkpoint(jax.vmap(frame_func))
-    n_frames = frame_args[0].shape[0]
     return jnp.concatenate(
         [
             chunk_func(*(a[i : i + batch_size] for a in frame_args))

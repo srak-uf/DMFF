@@ -40,7 +40,7 @@ Previously, charges and virtual site weights were hardcoded during potential cre
 
 ### Changes to Virtual Site Weight Handling
 
-1. **Parameter Storage**: Virtual site weights are stored in `ParamSet` during `buildVSiteUpdateFunction()`:
+1. **Parameter Storage**: `Hamiltonian` stores the virtual site weights in its `ParamSet` when it reads the force field, one value per definition and type, in the order of the XML. They do not depend on the topology, so all topologies of one `Hamiltonian` share them:
    - Type 2 (average2): `params["VirtualSite"]["vsite_w2_type_2"]`
    - Type 3 (average3): `params["VirtualSite"]["vsite_w2_type_3"]`, `params["VirtualSite"]["vsite_w3_type_3"]`
    - Type 2fd: `params["VirtualSite"]["vsite_dist_type_2fd"]`
@@ -149,8 +149,9 @@ charge_grads, vsite_grads = grad_fn(original_charges, original_weights)
 1. **`Generator.createPotential()`**: Now accepts an optional `paramset: ParamSet` parameter
    - All generators (HarmonicBondGenerator, NonbondedGenerator, CoulombGenerator, etc.) have been updated
 
-2. **`DMFFTopology.buildVSiteUpdateFunction()`**: Now accepts an optional `paramset: ParamSet` parameter
-   - Stores virtual site weights in paramset when provided
+2. **`DMFFTopology.buildVSiteUpdateFunction()`**: Returns `update_pos(pos, vsite_params=None)`
+   - Every site takes the value of its own definition from `vsite_params`
+   - Symmetric atoms (the F atoms of BF4-) can be matched to the template differently than in OpenMM, so give equivalent sites equal weights
 
 3. **`Potential.getPotentialFunc()`**: Updated to extract and pass virtual site parameters
    - The returned energy function now properly handles vsite params from the parameters dictionary

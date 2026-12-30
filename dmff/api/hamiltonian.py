@@ -3,6 +3,8 @@ import openmm.unit as unit
 from .xmlio import XMLIO
 from .paramset import ParamSet
 from .topology import DMFFTopology
+from .vsite import VSITE_PARAMS, VirtualSite, numberVSiteDefinitions, readSmartsNode
+from .vstools import insertVirtualSites
 from ..operators.templatetype import TemplateATypeOperator
 from ..operators.templatevsite import TemplateVSiteOperator
 from ..utils import DMFFException
@@ -110,6 +112,16 @@ class Hamiltonian:
                 self.generators[key] = _DMFFGenerators[key](
                     ffinfo, self.paramset)
 
+        # virtual-site values, one per definition in XML order
+        self._vsite_number, vsite_weights = numberVSiteDefinitions(ffinfo)
+        for vtype, weights in vsite_weights.items():
+            self.paramset.addField("VirtualSite")
+            for name, column in VSITE_PARAMS[vtype].items():
+                values = jnp.array([w[column] for w in weights])
+                if vtype in ("2fd", "3fd"):
+                    values = values.reshape((-1, 1))
+                self.paramset.addParameter(values, name, field="VirtualSite")
+
     def getGenerators(self):
         return [g for g in self.generators.values()]
 
@@ -124,15 +136,12 @@ class Hamiltonian:
             topdata = template(topdata)
             # Process VirtualSites from NonbondedForce if they exist
             if "NonbondedForce" in self.ffinfo["Forces"]:
-                from ..operators.smartsvsite import SMARTSVSiteOperator
-                from ..api.vsite import VirtualSite
-                from ..api.vstools import insertVirtualSites
                 try:
                     from rdkit import Chem
                     vsites_to_add = []
                     topatoms = [a for a in topdata.atoms()]
 
-                    for node in self.ffinfo["Forces"]["NonbondedForce"]["node"]:
+                    for inode, node in enumerate(self.ffinfo["Forces"]["NonbondedForce"]["node"]):
                         if node["name"] == "VirtualSite":
                             info = node["attrib"]
                             # Process SMARTS/SMIRKS based vsites similar to SMARTSVSiteOperator
@@ -149,29 +158,8 @@ class Hamiltonian:
                                             atom = topatoms[idx]
                                             alist.append(atom)
 
-                                        # Extract vtype and weights/distance
-                                        vtype_num = int(info.get("vtype", "1"))
-                                        distance = float(info.get("distance", "0.0"))
-
-                                        # Convert vtype number to string format
-                                        vtype_map = {1: "2fd", 2: "3fd", 3: "average2", 4: "average3"}
-                                        vtype = vtype_map.get(vtype_num, "2fd")
-
-                                        # For distance-based vsites (2fd, 3fd), weights list contains distance
-                                        if vtype in ["2fd", "3fd"]:
-                                            wlist = [distance]
-                                        else:
-                                            # For average-based vsites, extract weights
-                                            wlist = []
-                                            widx = 1
-                                            while True:
-                                                key = f"weight{widx}"
-                                                if key not in info:
-                                                    break
-                                                wlist.append(float(info[key]))
-                                                widx += 1
-
-                                        meta = {}
+                                        vtype, wlist = readSmartsNode(info)
+                                        meta = {"vsidx": self._vsite_number.get(("NonbondedForce", inode))}
                                         meta["type"] = info.get("type", "VS")
                                         meta["class"] = info.get("class", "VS")
                                         meta["charge"] = 0.0
@@ -193,7 +181,7 @@ class Hamiltonian:
         has_aux = False
         if "has_aux" in kwargs:
             has_aux = kwargs["has_aux"]
-        update_func = topdata.buildVSiteUpdateFunction(paramset=self.paramset)
+        update_func = topdata.buildVSiteUpdateFunction()
         potential = Potential(topdata, update_func, has_aux=has_aux)
         for key in efuncs:
             potential.add(key, efuncs[key])

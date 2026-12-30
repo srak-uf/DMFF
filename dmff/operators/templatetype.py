@@ -72,7 +72,8 @@ class TemplateATypeOperator(BaseOperator):
             elif atom.element is None:
                 elem = "none"
             graph.add_node(
-                aidx, name=atom.name, element=elem, external_bond=external_bond)
+                aidx, name=atom.name, element=elem, external_bond=external_bond,
+                template_name=atom.meta.get("template_name"))
             for bonded in bonded_atoms:
                 if bonded < aidx and bonded in residue_indices:
                     graph.add_edge(aidx, bonded, btype="bond")

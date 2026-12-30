@@ -21,6 +21,9 @@ def matchTemplate(graph, template):
         return False, {}, {}
 
     def match_func(n1, n2):
+        # an atom already assigned to a template atom keeps that assignment
+        if n1.get("template_name") not in (None, n2["name"]):
+            return False
         return n1["element"] == n2["element"] and n1["external_bond"] == n2["external_bond"]
     
     def edge_match(e1, e2):

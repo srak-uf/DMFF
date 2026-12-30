@@ -52,3 +52,13 @@ def test_env_fallback(monkeypatch):
     assert _resolve_batch_size(8) == 8
     monkeypatch.setenv("DMFF_ENERGY_BATCH_SIZE", "0")
     assert _resolve_batch_size(None) is None
+
+
+@pytest.mark.parametrize("batch_size", [None, 2])
+def test_map_frames_checks_the_number_of_frames(batch_size):
+    from dmff.mbar import _map_frames
+
+    add = lambda a, b: a.sum() + b
+    with pytest.raises(ValueError, match="number of frames"):
+        _map_frames(add, batch_size, jnp.ones((4, 3)), jnp.ones(5))
+    assert _map_frames(add, batch_size, jnp.ones((0, 3)), jnp.ones(0)).shape == (0,)
