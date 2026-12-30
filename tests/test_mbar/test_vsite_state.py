@@ -148,6 +148,11 @@ def test_trajectory_energy_does_not_use_the_stored_sites():
                              unitcell_angles=np.full((1, 3), 90.0))
         func = buildTrajEnergyFunction(pots.getPotentialFunc(), pots.meta["cov_map"], 0.5,
                                        useFreud=False, useRS=True, nblist_workers=1)
+        # other ways to call it give the same energy, up to the float32 rounding of
+        # the sites; pairs of misplaced sites change it by 38 kJ/mol
+        plain = float(func(traj, params)[0])
+        assert float(func(traj, ham.paramset)[0]) == pytest.approx(plain, abs=1e-4)
+        assert float(jax.jit(lambda p: func(traj, p))(params)[0]) == pytest.approx(plain, abs=1e-4)
         return jax.value_and_grad(lambda p: func(traj, p)[0])(params)
 
     (e_far, g_far), (e_placed, g_placed) = energy(xyz), energy(placed)

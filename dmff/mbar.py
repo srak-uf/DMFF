@@ -66,6 +66,19 @@ def _map_frames(frame_func, batch_size, *frame_args):
     )
 
 
+def _place_vsites(place, xyz, parameters):
+    """Rebuild the virtual sites of all frames, as a numpy array.
+
+    A neighbor list needs numbers. Under ``jax.jit`` the parameters have none,
+    so the sites are then placed with the initial values of the force field.
+    """
+    fixed = jax.lax.stop_gradient(getattr(parameters, "parameters", parameters))
+    if any(isinstance(leaf, jax.core.Tracer) for leaf in jax.tree_util.tree_leaves(fixed)):
+        fixed = None
+    with jax.ensure_compile_time_eval():
+        return np.asarray(jax.vmap(lambda pos: place(pos, fixed))(jnp.array(xyz)))
+
+
 def buildTrajEnergyFunction(
     potential_func,
     cov_map,
@@ -91,6 +104,10 @@ def buildTrajEnergyFunction(
     ``batch_size`` frames are evaluated at a time on the device (default:
     ``$DMFF_ENERGY_BATCH_SIZE``, or all frames at once when unset); see
     :func:`_map_frames`.
+
+    With virtual sites, pass the function of :meth:`Potential.getPotentialFunc`
+    itself, or one that keeps its ``place_vsites`` attribute (``jax.jit`` does):
+    the neighbor lists are built from the sites it rebuilds.
     """
     batch_size = _resolve_batch_size(batch_size)
     if useFreud and useRS:
@@ -108,8 +125,7 @@ def buildTrajEnergyFunction(
             # stored ones are rounded, and OpenMM may list them in another order.
             place = getattr(potential_func, "place_vsites", None)
             if place is not None:
-                fixed = jax.lax.stop_gradient(parameters)
-                xyz_np = np.asarray(jax.vmap(lambda pos: place(pos, fixed))(jnp.array(xyz_np)))
+                xyz_np = _place_vsites(place, xyz_np, parameters)
             pairs_jax = build_pairs_batch(
                 xyz_np,
                 box_np,

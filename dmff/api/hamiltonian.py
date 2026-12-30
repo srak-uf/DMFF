@@ -57,35 +57,26 @@ class Potential:
             names = [names]
         if len(names) == 0:
             names = [i for i in self.dmff_potentials.keys()]
+
+        def place_vsites(positions, prms):
+            """Positions of one frame with the virtual sites rebuilt. ``prms`` is
+            the parameter dict or a ParamSet; None takes the initial values."""
+            prms = getattr(prms, "parameters", prms) or {}
+            return self.update_func(positions, prms.get("VirtualSite", None))
+
         if not self.has_aux:
             def efunc(positions, box, pairs, prms):
-                # Extract vsite params if they exist
-                if isinstance(prms, dict):
-                    vsite_params = prms.get("VirtualSite", None)
-                else:
-                    # prms is a ParamSet object
-                    vsite_params = prms.parameters.get("VirtualSite", None) if hasattr(prms, 'parameters') else None
-                pos_update = self.update_func(positions, vsite_params)
+                pos_update = place_vsites(positions, prms)
                 return sum([self.dmff_potentials[name](pos_update, box, pairs, prms) for name in names])
         else:
             def efunc(positions, box, pairs, prms, aux):
-                # Extract vsite params if they exist
-                if isinstance(prms, dict):
-                    vsite_params = prms.get("VirtualSite", None)
-                else:
-                    # prms is a ParamSet object
-                    vsite_params = prms.parameters.get("VirtualSite", None) if hasattr(prms, 'parameters') else None
-                pos_update = self.update_func(positions, vsite_params)
+                pos_update = place_vsites(positions, prms)
                 energy, aux = self.dmff_potentials[names[0]](pos_update, box, pairs, prms, aux)
                 if len(names) > 1:
                     for name in names[1:]:
                         etmp, aux = self.dmff_potentials[name](pos_update, box, pairs, prms, aux)
                         energy = energy + etmp
                 return energy, aux
-
-        def place_vsites(positions, prms):
-            """Positions of one frame with the virtual sites where efunc puts them."""
-            return self.update_func(positions, prms.get("VirtualSite", None))
 
         if len(list(self.topology.vsites())) > 0:
             efunc.place_vsites = place_vsites
