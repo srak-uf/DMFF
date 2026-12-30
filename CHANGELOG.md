@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 - `dmff.common.nblist.build_pairs_batch`: build the neighbor lists of many frames at once, distributing frames over a pool of (forked) worker processes; freud / neighborlist_rs backends, optional `dtype=np.int32` to halve the memory of large batches.
 
 ### Changed
+- Require `neighborlist-rs<=0.1.9`: the x86-64 Linux wheels of 0.1.10 to 0.3.0 use AVX-512 without checking for it, so `import dmff` died with "Illegal instruction" on other CPUs.
 - `buildTrajEnergyFunction` builds the pair lists of all frames with `build_pairs_batch` instead of one frame at a time; new arguments `nblist_workers` (default: all CPUs, `1` = serial) and `nblist_chunksize`. Frame coordinates / boxes are read directly from `traj.xyz` / `traj.unitcell_vectors` instead of iterating over mdtraj frames.
 - `NeighborListFreud.allocate` / `NeighborListRS.allocate` share the picklable helpers `_freud_raw_pairs` / `_rs_raw_pairs` with the batch builder.
 
